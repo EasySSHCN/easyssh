@@ -38,3 +38,10 @@ harmony/.hvigor/
 harmony/.idea/
 harmony/.sign/
 harmony/ohos/
+
+# 产物归档目录(工作区归档惯例,禁止入库防仓库膨胀——2026-12-03 历史瘦身后再吞防线)
+软件端/
+网关端/
+网站端/
+release-backup/
+harmony/.e2test/
