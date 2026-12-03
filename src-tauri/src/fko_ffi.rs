@@ -15,6 +15,10 @@ pub const FKO_HMAC_SHA256: c_short = 3;
 /// fko.h：FKO_SUCCESS = 0
 pub const FKO_SUCCESS: c_int = 0;
 
+// R-20261203：extern 块补 #[link] 原生属性——build.rs 的 cargo:rustc-link-lib=static=fko
+// 在当前 rustc/cargo 环境下未传递到链接命令（spa_emit LNK2019 fko_new），改由 rustc
+// 直接链接 out/fko.lib（search path 仍由 cc 的 rustc-link-search 正常提供）。
+#[link(name = "fko", kind = "static")]
 extern "C" {
     pub fn fko_new(ctx: *mut fko_ctx_t) -> c_int;
     pub fn fko_destroy(ctx: fko_ctx_t) -> c_int;

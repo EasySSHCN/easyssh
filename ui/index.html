@@ -6,6 +6,8 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
+  <!-- W-A1 移动端旋转自适应：viewport 补全（Android WebView 随窗口伸缩 + 刘海安全区） -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>EasySSH</title>
   <link rel="stylesheet" href="assets/xterm.css" />
   <!-- v5 M1:Design Tokens 必须先于 style.css 引入,style.css 通过 var(--color-*) 引用 -->
@@ -901,6 +903,8 @@
   <script src="assets/i18n.js"></script>
   <script src="tauri-bridge.js"></script>
   <script src="win-controls.js"></script>
+  <!-- W-A1 移动端键盘高度修正（visualViewport 防软键盘遮挡终端输入行） -->
+  <script src="js/mobile-viewport.js"></script>
   <script src="assets/i18n-dict.js"></script>
   <script src="assets/i18n.js"></script>
   <!-- v5 M1:renderer.js 已拆分为 ES Modules(原文件保留为注释垫片),入口 js/main.js -->

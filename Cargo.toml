@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/easyssh-core", "src-tauri", "easyssh-agent"]
+members = ["crates/easyssh-core", "src-tauri", "EasySSH-agent"]
 resolver = "2"

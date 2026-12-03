@@ -446,3 +446,77 @@ body.split-dragging .split-sep.h { cursor: row-resize; }
 .manual-tip.hidden { display: none; }
 .manual-tip-link { color: var(--color-accent, #4f8cff); text-decoration: none; white-space: nowrap; }
 .manual-tip-link:hover { text-decoration: underline; }
+
+/* ============================================================
+ * 移动端横竖屏自适应（W-A1 · android-tauri-rotate · 2026-12-03）
+ * 双断点 600/900 + orientation，对齐总体规划 §一/§二：
+ *  - <600px 竖屏：单列；侧栏折叠为顶部横向 chips 抽屉（复用既有
+ *    #bodyrow.sidebar-collapsed 折叠态，竖屏语义=纵向收起）；
+ *    列表/表格容器横向滚动；主操作按钮全宽。
+ *  - 600-900px 横屏：双栏（会话窄栏 + 内容宽栏）；字号紧凑。
+ *  - 600-900px 竖屏（折叠屏/小平板竖态）：保持双栏，侧栏收窄。
+ *  - >900px：现状不动（无规则追加）。
+ * 纯 CSS、与 i18n 解耦：文案宽度自适应换行/省略，四语言共用
+ * 同一套断点，无需按语言特判。
+ * ============================================================ */
+
+/* ---------- 窄屏 <600px（手机竖屏）：单列 + 侧栏 chips 抽屉 ---------- */
+@media (max-width: 599.98px) {
+  /* Android 无桌面窗口语义：标题栏转常规流、取消 34px 顶垫 */
+  body { padding-top: 0; }
+  #titlebar { position: static; height: auto; min-height: 30px; padding: 6px 12px 4px; -webkit-app-region: no-drag; }
+  /* 布局转纵向：侧栏从左栏变顶部抽屉 */
+  #bodyrow { flex-direction: column; }
+  /* 主列高度约束：转纵向后主轴是高度，#main 必须允许收缩（min-height:0），
+     否则内容自然高（表单 800px+）撑爆 bodyrow，flex 收缩会把顶部侧栏压扁；
+     表单高于视口时由终端区滚动承接 */
+  #main { min-height: 0; }
+  #terminalArea { overflow-y: auto; }
+  #sidebar {
+    width: 100%; min-width: 100%; max-height: 236px;
+    border-right: none; border-bottom: 1px solid var(--color-border-subtle);
+    overflow: hidden;
+  }
+  .brand, .ver-badge { display: none; } /* 竖屏省纵向空间 */
+  /* 复用折叠态：竖屏下改为纵向收起（高度归零） */
+  #bodyrow.sidebar-collapsed #sidebar { width: 100%; min-width: 100%; max-height: 0; padding-top: 0; padding-bottom: 0; border-bottom: none; }
+  /* 侧栏折叠细条在纵向布局下转横向 */
+  #sidebarToggle { width: 100%; height: 8px; }
+  #bodyrow.sidebar-collapsed #sidebarToggle .icon { transform: rotate(90deg); }
+  /* 连接列表横向 chips 化 */
+  #sessionList { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; }
+  #sessionList li { flex: 0 0 auto; max-width: 200px; border: 1px solid var(--color-border-subtle); border-radius: 999px; padding: 5px 12px; background: var(--color-bg-elevated); white-space: nowrap; }
+  #sessionList li .sess-note { display: none; }
+  #sessionList li.group-head { flex-basis: 100%; border: none; background: transparent; padding: 4px 2px 0; }
+  /* 工具栏/快捷栏换行紧凑 */
+  #toolbar { flex-wrap: wrap; gap: 4px; padding: 4px 6px; }
+  #toolbar button { padding: 4px 8px; font-size: var(--font-size-sm); }
+  #quickbar { flex-wrap: wrap; }
+  /* 表单面板单列全宽、可滚动 */
+  .panel { width: 100%; max-width: 100%; margin: var(--space-3) 8px; }
+  #connectPanel { margin: var(--space-3) 8px; max-height: calc(100% - 16px); }
+  /* 主操作按钮全宽 */
+  #connectForm .row button { flex: 1 1 auto; min-width: 120px; }
+  #btnNew { width: 100%; }
+  /* 列表/表格容器横向滚动防溢出 */
+  #sftpList, #xferList, #quickList, #pfList, #macroList { overflow-x: auto; max-width: 100%; }
+  /* 模态窄屏占满 */
+  .modal-box { width: calc(100% - 20px) !important; max-width: calc(100% - 20px) !important; max-height: 86vh; overflow-y: auto; }
+  .row { flex-wrap: wrap; }
+}
+
+/* ---------- 中屏 600-900px 横屏：双栏 + 字号紧凑 ---------- */
+@media (min-width: 600px) and (max-width: 899.98px) and (orientation: landscape) {
+  body { font-size: 13px; }
+  #sidebar { width: 200px; min-width: 200px; padding: var(--space-2); gap: var(--space-2); }
+  #sessionList li { padding: 4px 8px; }
+  #toolbar { flex-wrap: wrap; }
+  #toolbar button { padding: 3px 8px; font-size: 12.5px; white-space: nowrap; }
+  .panel { width: 380px; }
+}
+
+/* ---------- 中屏 600-900px 竖屏（折叠屏/平板竖态）：双栏保持，侧栏收窄 ---------- */
+@media (min-width: 600px) and (max-width: 899.98px) and (orientation: portrait) {
+  #sidebar { width: 190px; min-width: 190px; padding: var(--space-2); }
+  .panel { width: 400px; max-width: calc(100% - 16px); }
+}

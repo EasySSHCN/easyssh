@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>云网关用户服务台 — EasySSH</title>
+  <meta name="description" content="EasySSH 云网关用户服务台：注册/登录后查看自己获批的网关资源，自助签发短期 token，并可吊销授权。">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
+  <!--
+    EasySSH 云网关用户服务台（用户侧，与站长后台 admin.html 完全隔离）
+    后端接口: POST /api/gateway/issue.php  action ∈ register/login/my_resources/issue/revoke/logout/delete_account/verify_*/my_issues
+              + P4 自助资源链路: register_resource / update_resource / delete_resource（R-20261122-004）
+    响应约定: {ok, message?, resources?/token/expires_in/gateway/resource_id?}
+    鉴权: 会话 Cookie（HttpOnly gw_sess，独立于站长后台 admin 会话）；401 = 未登录/过期 → 自动回登录态
+    本页无任何真实密钥；token 仅在签发结果面板中短暂展示，不落 localStorage
+  -->
+  <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    /* ---------- 页面局部样式（配色沿用站点 style.css 变量） ---------- */
+    .gw-main { flex: 1; }
+    .page-title { font-size: 1.7rem; font-weight: 700; margin: 34px 0 6px; }
+    .page-desc { color: var(--text-dim); margin-bottom: 26px; font-size: .95rem; }
+
+    .gw-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 26px; transition: border-color .15s ease;
+    }
+    .gw-card:hover { border-color: rgba(52, 211, 153, .5); }
+
+    /* ---------- 登录/注册 ---------- */
+    #auth-card { max-width: 420px; margin: 0 auto; }
+    .auth-tabs { display: flex; gap: 8px; margin-bottom: 22px; }
+    .auth-tabs button {
+      flex: 1; padding: 9px 0; font-size: .95rem; cursor: pointer;
+      background: transparent; color: var(--text-dim);
+      border: 1px solid var(--border); border-radius: var(--radius-sm); transition: .2s;
+    }
+    .auth-tabs button:hover { border-color: var(--accent); color: var(--accent); }
+    .auth-tabs button.on { background: var(--accent); border-color: var(--accent); color: #06120b; font-weight: 600; }
+    .gw-card label { display: block; font-size: .88rem; color: var(--text-dim); margin: 14px 0 6px; }
+    .gw-card input {
+      width: 100%; padding: 11px 13px; font-size: .95rem;
+      background: var(--bg-term); color: var(--text);
+      border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none; transition: border-color .2s;
+    }
+    .gw-card input:focus { border-color: var(--accent); }
+    .form-hint { font-size: .8rem; color: var(--text-dim); margin-top: 5px; }
+    .gw-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 11px 24px; border-radius: var(--radius-sm); font-size: .95rem; font-weight: 600;
+      border: 1px solid transparent; cursor: pointer; transition: .2s; font: inherit;
+    }
+    .gw-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .gw-btn-primary { background: var(--accent); color: #06120b; }
+    .gw-btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
+    .gw-btn-outline { border-color: var(--border); color: var(--text); background: transparent; }
+    .gw-btn-outline:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .gw-btn-danger { color: var(--red); border-color: rgba(255,107,107,.5); background: transparent; }
+    .gw-btn-danger:hover:not(:disabled) { background: rgba(255,107,107,.1); border-color: var(--red); }
+    .gw-btn-sm { padding: 7px 16px; font-size: .85rem; }
+    #auth-submit { width: 100%; margin-top: 22px; }
+
+    /* ---------- 已登录工具条 ---------- */
+    #user-bar {
+      display: none; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 10px; margin-bottom: 22px;
+    }
+    #user-bar .who { color: var(--text-dim); font-size: .92rem; }
+    #user-bar .who strong { color: var(--text); }
+
+    /* ---------- 资源列表 ---------- */
+    #res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; } /* GW-BTNLAYOUT3：与 EasyRDP 卡片宽度一致 */
+    .res-card h3 { font-size: 1.02rem; margin: 0 0 4px; word-break: break-all; color: var(--text); }
+    .res-card .rid { font-size: .82rem; color: var(--text-dim); font-family: var(--font-mono); word-break: break-all; }
+    .res-card .acts { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+    .res-empty { color: var(--text-dim); padding: 30px 0; text-align: center; }
+
+    /* ---------- 签发结果面板 ---------- */
+    #issue-panel { display: none; margin-top: 30px; }
+    #issue-panel h3 { font-size: 1.05rem; margin: 0 0 14px; color: var(--green); }
+    #issue-panel .token-box,
+    .token-box {
+      position: relative; background: var(--bg-term); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 12px 92px 12px 13px;
+      font-family: var(--font-mono); font-size: .82rem; color: var(--accent);
+      word-break: break-all; max-height: 110px; overflow-y: auto;
+    }
+    #issue-panel .token-box .btn-copy,
+    .token-box .btn-copy { position: absolute; right: 8px; top: 8px; }
+    /* P4：资源模式/状态徽标 */
+    .res-badge {
+      display: inline-block; padding: 2px 10px; border-radius: 999px;
+      font-size: .74rem; font-weight: 600; margin-right: 6px; vertical-align: middle;
+      border: 1px solid var(--border); color: var(--text-dim);
+    }
+    .res-badge.mode-direct { border-color: rgba(52,211,153,.5); color: var(--green); }
+    .res-badge.mode-agent { border-color: rgba(96,165,250,.5); color: #60a5fa; }
+    .res-badge.st-online { border-color: rgba(52,211,153,.6); color: var(--green); }
+    .res-badge.st-pending { border-color: rgba(251,191,36,.6); color: #fbbf24; }
+    .res-badge.st-offline { border-color: rgba(148,163,184,.6); color: #94a3b8; }
+    /* P4：待清理红标 */
+    .res-badge.st-cleanup_due { border-color: rgba(255,107,107,.7); color: var(--red); animation: cleanup-pulse 1.6s ease-in-out infinite; }
+    @keyframes cleanup-pulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
+    .res-meta { font-size: .8rem; color: var(--text-dim); margin-top: 6px; word-break: break-all; }
+    .cfg-table { width: 100%; border-collapse: collapse; font-size: .9rem; margin-top: 14px; }
+    .cfg-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    .cfg-table td:first-child { color: var(--text-dim); white-space: nowrap; width: 130px; }
+    .cfg-table td:last-child { font-family: var(--font-mono); word-break: break-all; }
+    #issue-hint { font-size: .84rem; color: var(--text-dim); margin-top: 12px; }
+
+    /* ---------- 提示条 ---------- */
+    #toast {
+      position: fixed; left: 50%; top: 76px; transform: translateX(-50%) translateY(-12px);
+      max-width: 92vw; padding: 10px 20px; border-radius: 10px; font-size: .92rem;
+      background: var(--bg-card); border: 1px solid var(--border); color: var(--text);
+      box-shadow: var(--shadow); opacity: 0; pointer-events: none;
+      transition: opacity .25s, transform .25s; z-index: 300;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #toast.err { border-color: rgba(255,107,107,.6); color: var(--red); }
+    #toast.ok  { border-color: rgba(52,211,153,.6); color: var(--green); }
+
+    /* ---------- 签发记录列表（GW-TOKENLIST-20261122 对齐 EasyRDP：10 列表格+分页+秒级倒数） ---------- */
+    #issue-history { margin-top: 26px; }
+    #tok-title { font-size: 1.05rem; margin: 26px 0 12px; }
+    #tok-title .tok-sub { font-size: .8rem; font-weight: 400; color: var(--text-dim); margin-left: 10px; }
+    .tok-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+    .tok-table th, .tok-table td {
+      padding: 9px 8px; border-bottom: 1px solid var(--border);
+      text-align: left; vertical-align: top;
+    }
+    /* GW-TOKHOVER-20261122：行悬停变色 */
+    .tok-table tbody tr { transition: background-color .15s; }
+    .tok-table tbody tr:hover { background-color: rgba(52,211,153,.08); }
+    .tok-table th {
+      color: var(--text-dim); font-weight: 500; font-size: .8rem;
+      white-space: nowrap; border-bottom: 1px solid rgba(52,211,153,.4);
+    }
+    /* GW-TOKSORT-20261122：列排序（点击切换升/降序，localStorage 记忆） */
+    .tok-table th.sortable { cursor: pointer; user-select: none; }
+    .tok-table th.sortable:hover { color: var(--accent); }
+    .tok-table th.sortable .sort-arrow { font-size: .7rem; margin-left: 2px; }
+    .tok-table .t-time, .tok-table .t-port, .tok-table .t-exp { white-space: nowrap; color: var(--text-dim); }
+    .tok-table .t-res { font-family: var(--font-mono); font-size: .8rem; word-break: break-all; }
+    .tok-table .t-host { font-family: var(--font-mono); font-size: .8rem; white-space: nowrap; }
+    .tok-table .t-tok { font-family: var(--font-mono); font-size: .76rem; color: var(--accent); word-break: break-all; overflow-wrap: anywhere; max-width: 240px; }
+    .tok-table .t-tok .tok-masked { color: var(--text-dim); }
+    .tok-table .tok-active { color: var(--green); }
+    .tok-table .tok-expired-badge { color: var(--red); }
+    .tok-empty { color: var(--text-dim); padding: 18px 0; text-align: center; font-size: .9rem; }
+    /* GW-TOKPAGE-20261122：分页条 */
+    .tok-pager {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 8px; padding: 14px 4px 2px; font-size: .84rem;
+    }
+    .tok-pager .pg-info { color: var(--text-dim); }
+    .tok-pager .pg-btns { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .pg-btn {
+      min-width: 32px; padding: 5px 10px; font-size: .84rem; cursor: pointer; font: inherit;
+      background: transparent; color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px; transition: .15s;
+    }
+    .pg-btn:hover:not(:disabled):not(.on) { border-color: var(--accent); color: var(--accent); }
+    .pg-btn.on { background: rgba(52,211,153,.12); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .pg-btn:disabled { opacity: .35; cursor: not-allowed; }
+    .pg-gap { color: var(--text-dim); padding: 0 3px; }
+
+    /* ---------- GW-TOKMGR-20261203：已签发 token 批量管理（勾选列+工具条+停止态） ---------- */
+    .tok-toolbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 2px 4px 12px; font-size: .84rem;
+    }
+    .tok-toolbar .tk-selinfo { color: var(--text-dim); }
+    .tok-toolbar .gw-btn-sm { padding: 5px 14px; }
+    .tok-table th.t-sel, .tok-table td.t-sel { width: 34px; text-align: center; white-space: nowrap; }
+    .tok-table input[type="checkbox"] { accent-color: #34d399; width: 15px; height: 15px; cursor: pointer; vertical-align: middle; }
+    .tok-table .tok-stopped-badge { color: #94a3b8; }
+    .tok-table tr.tok-row-stopped td { opacity: .78; }
+    .tok-table .t-acts button { margin-right: 4px; }
+    /* ---------- GW-AGENTDL-20261203：Agent 下载与安装 ---------- */
+    .agent-dl-pre {
+      margin: 0; padding: 12px 14px; background: var(--bg-term); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: .78rem;
+      color: var(--text); white-space: pre-wrap; word-break: break-all; overflow-x: auto;
+    }
+    .agent-dl-link { color: var(--accent); font-family: var(--font-mono); font-size: .8rem; word-break: break-all; }
+    .agent-dl-sha { font-size: .72rem; color: var(--text-dim); font-family: var(--font-mono); word-break: break-all; margin-top: 3px; }
+
+    /* ---------- GW-TOKDETAIL-20261122：签发时间详情弹层 ---------- */
+    .tok-modal-mask {
+      position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 400;
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .tok-modal {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 26px;
+      width: 560px; max-width: 92vw; max-height: 82vh; overflow-y: auto;
+    }
+    .tok-modal h3 {
+      font-size: 1.05rem; margin: 0 0 14px; color: var(--accent);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .tok-modal .t-time-link { color: var(--accent); cursor: pointer; border-bottom: 1px dashed rgba(52,211,153,.6); }
+    @media (max-width: 860px) {
+      .tok-table { display: block; overflow-x: auto; white-space: nowrap; }
+    }
+
+    @media (max-width: 640px) {
+      .footer-bottom { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 站点统一页头（与其他站页一致） -->
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="index.html">
+        <img class="logo" src="assets/img/logo.svg" alt="EasySSH logo">
+        EasySSH<span class="cursor-blink">_</span>
+      </a>
+      <button class="nav-toggle" id="nav-toggle" aria-label="打开菜单">≡</button>
+      <nav class="nav-links" id="nav-links">
+        <a href="index.html">首页</a>
+        <a href="features.html">功能</a>
+        <a href="download.html">下载</a>
+        <a href="docs.html">文档</a>
+        <a href="manual/index.html">操作手册</a>
+        <a href="faq.html">FAQ</a>
+        <a href="gw-admin.html" class="active">云网关服务台</a>
+        <a class="lang-switch" href="index.html" hreflang="en" lang="en" title="Switch to English">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="gw-main">
+    <div class="container">
+      <h1 class="page-title">云网关用户服务台</h1>
+      <p class="page-desc">注册 / 登录后即可查看管理员授权给你的网关资源，一键自助签发 token，并可随时吊销授权。资源由管理员在后台登记授权后自动出现在「我的资源」。</p>
+      <!-- GW-DIVIDER-20261122：描述句下分割线 -->
+      <hr class="page-divider" style="border:none;border-top:1px solid var(--border);margin:0 0 26px;">
+
+      <!-- 区块一：登录 / 注册 -->
+      <section id="auth-card" class="gw-card">
+        <div class="auth-tabs">
+          <button type="button" id="tab-login" class="on">登录</button>
+          <button type="button" id="tab-register">注册</button>
+        </div>
+        <form id="auth-form" autocomplete="on">
+          <label for="auth-email">邮箱</label>
+          <input type="email" id="auth-email" name="email" required maxlength="254" placeholder="you@example.com">
+          <label for="auth-pass">密码</label>
+          <input type="password" id="auth-pass" name="password" required minlength="10" maxlength="128" placeholder="至少 10 位">
+          <div class="form-hint" id="auth-hint">已有账号？直接登录。注册后管理员即可为你的账号授权网关资源。</div>
+          <button type="submit" class="gw-btn gw-btn-primary" id="auth-submit">登录</button>
+        </form>
+      </section>
+
+      <!-- 区块二：登录后自动判定 —— 未申请 → 鉴权申请页（会话保护，邮箱绑定账号不可改） -->
+      
+
+      <!-- 区块三：审核中 -->
+      
+
+      <!-- 区块四：已拒绝 -->
+      
+
+      <!-- 已登录工具条（登录后所有视图可见：申请页/审核中/被拒/服务台内页） -->
+      <div id="user-bar" style="display:none;">
+        <span class="who">当前登录：<strong id="who-email">—</strong> 已登录</span>
+        <button type="button" class="gw-btn gw-btn-outline gw-btn-sm" id="btn-logout">退出登录</button>
+      </div>
+
+      <!-- 区块二 + 三：服务台内页（仅已开通用户） -->
+      <div id="user-area" style="display:none;">
+        <hr class="page-divider" style="border:none;border-top:1px solid var(--border);margin:0 0 24px;">
+
+        <!-- P4 资源登记与管理（R-20261122-004：自助登记 direct/agent 两形态 + 编辑/删除/配额） -->
+        <h2 style="font-size:1.15rem;margin:0 0 14px;">登记我的资源
+          <span id="quota-info" style="font-size:.8rem;font-weight:400;color:var(--text-dim);margin-left:8px;"></span>
+        </h2>
+        <section class="gw-card" style="margin-bottom:22px;">
+          <form id="res-form" autocomplete="off">
+            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
+              <label style="margin:0;min-width:190px;">接入形态
+                <select id="res-mode" style="width:100%;padding:10px 12px;font:inherit;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);">
+                  <option value="direct">公网直连（网关主动连 SSH）</option>
+                  <option value="agent">内网 Agent 反向（仅可出网）</option>
+                </select>
+              </label>
+              <label style="margin:0;min-width:190px;">资源名称（可选）
+                <input type="text" id="res-label" maxlength="64" placeholder="如：家里那台 Linux">
+              </label>
+              <label style="margin:0;min-width:200px;" id="res-host-wrap">SSH 地址（公网 IP）
+                <input type="text" id="res-host" maxlength="64" placeholder="如：203.0.113.9">
+              </label>
+              <label style="margin:0;width:110px;">端口
+                <input type="number" id="res-port" min="1" max="65535" value="22">
+              </label>
+              <button type="submit" class="gw-btn gw-btn-primary" id="res-submit">登记资源</button>
+            </div>
+            <div class="form-hint" id="res-hint">
+              直连：网关登记前会做 3 秒试连探测并校验 SSH-2.0 banner（仅支持公网 IP，拒绝私网/环回/域名）；
+              Agent：生成一次性 enrollment token（10 分钟有效），在目标机执行 <code>easyssh-agent --enroll &lt;token&gt;</code> 上线后资源自动翻「在线」。
+              <strong style="color:#fbbf24;">注意：SSH 为长连接会话，Agent 掉线 = 会话中断（无法自动恢复），请保持目标机 Agent 常驻。</strong>
+              每用户最多登记 3 台（签发 token 不限次）。
+              Agent 在哪里下载、怎么安装？见下方「<a href="#agent-card" style="color:var(--accent);">🔧 Agent 下载与安装</a>」。
+            </div>
+          </form>
+        </section>
+
+        <!-- P4 enrollment token 结果面板（一次性返回，关闭后不可再看） -->
+        <section id="enroll-panel" class="gw-card" style="display:none;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
+            <h3 style="margin:0;color:var(--green);">✓ Agent 资源已登记（enrollment token 仅显示一次）</h3>
+            <button type="button" class="gw-btn gw-btn-outline gw-btn-sm" id="enroll-close">✕ 关闭</button>
+          </div>
+          <div class="token-box">
+            <span id="enroll-token"></span>
+            <button type="button" class="gw-btn gw-btn-outline gw-btn-sm btn-copy" data-copy-target="enroll-token">复制</button>
+          </div>
+          <table class="cfg-table">
+            <tr><td>资源 ID</td><td id="enroll-rid">—</td></tr>
+            <tr><td>有效期</td><td id="enroll-ttl">10 分钟（600 秒）</td></tr>
+            <tr><td>目标机命令</td><td style="color:var(--accent);">easyssh-agent --enroll &lt;上方 token&gt;</td></tr>
+          </table>
+          <div class="form-hint" style="margin-top:12px;">把 token 交给目标机上的 easyssh-agent 完成 enroll（10 分钟内执行）；Agent 反向注册成功后，下方资源卡片自动翻「在线」。</div>
+        </section>
+
+        <!-- GW-AGENTDL-20261203：Agent 下载与安装（内网反向形态必读） -->
+        <section class="gw-card" id="agent-card" style="margin-bottom:22px;">
+          <h3 style="margin:0 0 10px;">🔧 Agent 下载与安装（内网反向）</h3>
+          <p class="form-hint" style="margin:0 0 12px;">
+            「内网 Agent 反向」形态：目标机<strong>无需公网 IP、无需端口转发</strong>——easyssh-agent 常驻目标机并主动外连网关
+            （WSS 443，仅出网），把本机 sshd（127.0.0.1:22）反向接入云网关。流程：上方「登记我的资源」选
+            <em>内网 Agent 反向</em> → 获得一次性 enrollment token（10 分钟有效）→ 目标机安装 Agent 并执行
+            <code>easyssh-agent --enroll &lt;token&gt;</code> → 资源自动翻「在线」。
+          </p>
+          <table class="cfg-table">
+            <tr>
+              <td>Windows x64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-win-x64.zip">easyssh-agent-v0.1.0-win-x64.zip</a>
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="win">d03df377c699795bcdb0e25faec93dc9410c77a21e98987fbfde79b0cc1f695b</span></div></td>
+            </tr>
+            <tr>
+              <td>Linux x86_64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-linux-x86_64.tar.gz">easyssh-agent-v0.1.0-linux-x86_64.tar.gz</a>
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="linux">55e196e9682a425356a381cee5f626360ee258ba79f8f150caf7f03f3aac9462</span></div></td>
+            </tr>
+            <tr>
+              <td>Android arm64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-android-arm64.tar.gz">easyssh-agent-v0.1.0-android-arm64.tar.gz</a>
+                （Termux 等终端环境运行）
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="android">be00582d594aab6574c0c54e26fb619fa3a625d757553f0cc39b84fc942d3c7c</span></div></td>
+            </tr>
+            <tr>
+              <td>HarmonyOS arm64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-ohos-arm64.tar.gz">easyssh-agent-v0.1.0-ohos-arm64.tar.gz</a>
+                （鸿蒙设备，需可执行 CLI 环境）
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="ohos">84f13c2bedbaa8fbf1dc2a4a13fc5bd0284dc4ea5dad1398f70e52f3c9c55c67</span></div></td>
+            </tr>
+          </table>
+          <h4 style="margin:16px 0 8px;font-size:.95rem;">Linux 安装（systemd 常驻）</h4>
+          <div class="agent-dl-pre">tar xzf easyssh-agent-v0.1.0-linux-x86_64.tar.gz
+sudo cp easyssh-agent /usr/local/bin/
+sudo mkdir -p /etc/easyssh-agent
+sudo cp agent.example.toml /etc/easyssh-agent/agent.toml
+sudo vi /etc/easyssh-agent/agent.toml    # 填 gateway_url = "https://easyssh.cn" 与 resource_id（资源 ID）
+sudo easyssh-agent --config /etc/easyssh-agent/agent.toml --enroll &lt;登记资源返回的token&gt;
+sudo cp easyssh-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now easyssh-agent
+journalctl -u easyssh-agent -f          # 观察「agent online」即上线成功</div>
+          <h4 style="margin:16px 0 8px;font-size:.95rem;">Windows 安装（SCM 服务常驻）</h4>
+          <div class="agent-dl-pre">解压 easyssh-agent-v0.1.0-win-x64.zip 至 C:\Program Files\EasySSHAgent\
+# 1) 首次 enroll（管理员 PowerShell；token 来自「登记我的资源（内网 Agent 反向）」）：
+.\easyssh-agent.exe --enroll &lt;登记资源返回的token&gt;
+# 2) 注册并启动服务（binPath= 等号后必须有空格）：
+sc create EasySSHAgent binPath= "C:\Program Files\EasySSHAgent\easyssh-agent.exe --service" start= auto
+sc start EasySSHAgent
+# 卸载：sc stop EasySSHAgent &amp;&amp; sc delete EasySSHAgent</div>
+          <h4 style="margin:16px 0 8px;font-size:.95rem;">Android / HarmonyOS 安装</h4>
+          <div class="agent-dl-pre"># Android（Termux）：pkg install -y openssl; tar xzf easyssh-agent-v0.1.0-android-arm64.tar.gz
+chmod +x easyssh-agent
+./easyssh-agent --config agent.toml --enroll &lt;token&gt;   # 前台运行；配合 termux-services 可常驻
+# HarmonyOS：解压后置于设备可执行环境（如开发板终端），运行方式同上（CLI 形态）</div>
+          <p class="form-hint" style="margin-top:12px;">
+            <strong style="color:#fbbf24;">注意：SSH 为长连接会话，Agent 掉线 = 会话中断（无法自动恢复）</strong>，请务必配置开机自启/崩溃自动拉起；
+            建议 ssh 客户端启用 <code>ServerAliveInterval 30</code> / <code>ServerAliveCountMax 3</code> 防空闲断连；
+            Agent 默认只允许连接本机 127.0.0.1:22，不接受配置外目标。SHA256 校验：<a class="agent-dl-link" href="downloads/SHA256SUMS">SHA256SUMS</a>。
+          </p>
+        </section>
+
+        <h2 style="font-size:1.15rem;margin:0 0 14px;">我的网关资源</h2>
+        <div id="res-grid"></div>
+
+        <!-- 区块三：签发结果面板（GW-ISSUECLOSE-20261122：对齐 EasyRDP——面板位于资源卡片之下、token 列表之上，标题右侧关闭按钮） -->
+        <section id="issue-panel" class="gw-card" style="display:none;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
+            <h3 style="margin:0;">✓ 签发成功（token 有效期短暂，请立即使用）</h3>
+            <button type="button" class="gw-btn gw-btn-outline gw-btn-sm" id="issue-close" title="关闭签发结果">✕ 关闭</button>
+          </div>
+          <div class="token-box">
+            <span id="issue-token"></span>
+            <button type="button" class="gw-btn gw-btn-outline gw-btn-sm btn-copy" data-copy-target="issue-token">复制</button>
+          </div>
+          <table class="cfg-table">
+            <tr><td>网关地址</td><td id="cfg-host">easyssh.cn</td></tr>
+            <tr><td>端口</td><td id="cfg-port">443</td></tr>
+            <tr><td>TLS</td><td>启用</td></tr>
+            <tr><td>认证方式</td><td>Token（JWT）</td></tr>
+            <tr><td>资源 ID</td><td id="cfg-resource">—</td></tr>
+            <tr><td>有效期</td><td id="cfg-expires">—</td></tr>
+          </table>
+          <div id="issue-hint"></div>
+          <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="gw-btn gw-btn-outline gw-btn-sm btn-copy" data-copy-target="cfg-host">复制网关地址</button>
+            <button type="button" class="gw-btn gw-btn-outline gw-btn-sm btn-copy" data-copy-target="cfg-resource">复制资源 ID</button>
+          </div>
+        </section>
+
+        <!-- 签发记录列表（GW-TOKENLIST-20261122 对齐 EasyRDP：最近 50 条 · 每页 10 条 · 脱敏 + 分页 + 秒级倒数） -->
+        <hr id="tok-divider" class="page-divider" style="border:none;border-top:1px solid var(--border);margin:26px 0 24px;display:none;">
+        <h2 id="tok-title" style="display:none;">已签发的 token<span class="tok-sub">（最近 50 条 · 每页 10 条 · 支持勾选批量停止/删除 · token 默认脱敏，点击可见/复制）</span></h2>
+        <section id="issue-history" class="gw-card" style="display:none;">
+          <div style="overflow-x:auto;">
+            <div id="tok-list"><div class="tok-empty">加载中…</div></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 区块五：邮箱验证（登录后未验证 → 强制进入；通过后才能正常使用） -->
+      <section id="verify-card" class="gw-card" style="display:none;max-width:480px;margin:0 auto;">
+        <h2 style="font-size:1.15rem;margin:0 0 10px;">📧 邮箱验证</h2>
+        <p class="form-hint" style="margin:0 0 14px;">
+          验证码已发送至 <strong id="verify-email" style="color:var(--text);">—</strong>（15 分钟内有效），请查收邮箱并输入 6 位验证码。<br>
+          <strong style="color:#fbbf24;">邮箱验证通过后才能进行云网关的正常使用（查看资源 / 签发 token）。</strong>
+        </p>
+        <form id="verify-form" autocomplete="on">
+          <input type="text" id="verify-code" inputmode="numeric" maxlength="6" required placeholder="6 位验证码" style="width:100%;padding:11px 13px;font-size:1.1rem;letter-spacing:6px;text-align:center;background:var(--bg-term);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;font:inherit;">
+          <button type="submit" class="gw-btn gw-btn-primary" id="verify-submit" style="width:100%;margin-top:16px;">验证并继续</button>
+        </form>
+        <div style="margin-top:14px;display:flex;gap:10px;justify-content:space-between;align-items:center;">
+          <button type="button" class="gw-btn gw-btn-outline gw-btn-sm" id="verify-resend">重新发送</button>
+          <button type="button" class="gw-btn gw-btn-outline gw-btn-sm" id="verify-refresh">我已验证，刷新状态</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- 站点统一页脚（与其他站页一致） -->
+  <footer class="site-footer">
+    <div class="container">
+      
+      <div class="friend-links" style="border-top:1px solid var(--border);margin-top:16px;padding-top:12px;text-align:center;color:var(--text-dim);font-size:13px;">友情链接：<a href="https://easyrdp.cn/" target="_blank" rel="noopener">EasyRDP官网</a> · <a href="https://xdownload.cn/" target="_blank" rel="noopener">XDownload官网</a></div>
+<div class="footer-bottom">
+        <span>© 2026 EasySSH Contributors · 以 <a href="license.html">MIT</a> 协议开源 · EasySSH 云网关用户服务台</span>
+        <span>本页面仅面向网关用户自助服务 · 管理员请走内部后台</span>
+        <span class="lang-foot">🌐 <a href="index.html" hreflang="en">English</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/js/site.js?v=20261122b"></script>
+  <script src="assets/js/slider-captcha.js?v=20261121b"></script>
+  <script>
+  (function () {
+    "use strict";
+    var API = "/api/gateway/issue.php";
+    var $ = function (id) { return document.getElementById(id); };
+
+    /* ---------- 提示条 ---------- */
+    var toastTimer = null;
+    function toast(msg, cls) {
+      var t = $("toast");
+      t.textContent = msg;
+      t.className = "show " + (cls || "");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { t.className = ""; }, 3600);
+    }
+
+    /* ---------- 接口封装（纯原生 fetch，JSON 收发，Cookie 鉴权） ---------- */
+    function api(action, extra) {
+      var body = Object.assign({ action: action }, extra || {});
+      return fetch(API, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (resp) {
+        // 401 = 未登录 / 会话过期 → 统一回登录态
+        if (resp.status === 401) {
+          showLoggedOut();
+          throw { silent: true, message: "未登录或登录已过期，请重新登录" };
+        }
+        return resp.json();
+      }).then(function (j) {
+        if (!j || typeof j.ok !== "boolean") throw { message: "响应格式异常" };
+        // 业务失败（HTTP 非 401 的 4xx/5xx，后端返回 {ok:false,message}）→ 统一抛错，由调用方 toast 展示
+        if (j.ok !== true) throw { message: (typeof j.message === "string" && j.message) ? j.message : "操作失败" };
+        return j;
+      }, function () {
+        throw { message: "网络错误或服务暂不可用，请稍后重试" };
+      });
+    }
+
+    function esc(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+
+    /* ---------- 登录态切换（EasyRDP 口径：登录即内页，资源由管理员授权） ---------- */
+    var currentUser = "";
+    function showLoggedOut() {
+      $("user-area").style.display = "none";
+      $("auth-card").style.display = "";
+      $("user-bar").style.display = "none";
+      $("verify-card").style.display = "none";
+      $("issue-history").style.display = "none";
+      $("tok-title").style.display = "none"; // GW-TOKPAGE-20261122
+      $("tok-divider").style.display = "none"; // GW-DIVIDER-20261122
+      hideEnrollPanel(); // P4：enrollment token 面板随登出隐藏
+      currentUser = "";
+    }
+    function showLoggedIn(email) {
+      $("auth-card").style.display = "none";
+      $("user-area").style.display = "";
+      $("user-bar").style.display = "flex";
+      currentUser = email || "已登录";
+      $("who-email").textContent = currentUser;
+      hideIssuePanel();
+      /* 邮箱验证判定：未验证 → 验证码界面；已验证 → 服务台内页 */
+      api("verify_status").then(function (j) {
+        if (j && j.ok && j.verified) { $("verify-card").style.display = "none"; $("user-area").style.display = ""; loadResources(); loadTokens(); }
+        else {
+          $("user-area").style.display = "none";
+          $("verify-email").textContent = currentUser;
+          $("verify-card").style.display = "";
+          $("verify-code").value = "";
+        }
+      }).catch(function (err) { if (!err.silent) toast(err.message || "状态判定失败", true); });
+    }
+
+    /* ---------- 登录 / 注册提交（含滑块拼图验证门，对齐 EasyRDP GW-SLIDER-20261121） ---------- */
+    var authMode = "login";
+    function setAuthMode(mode) {
+      authMode = mode;
+      $("tab-login").classList.toggle("on", mode === "login");
+      $("tab-register").classList.toggle("on", mode === "register");
+      $("auth-hint").textContent = mode === "login" ? "已有账号？直接登录。" : "新用户注册（密码至少 10 位）。";
+      $("auth-submit").textContent = mode === "login" ? "登录" : "注册";
+    }
+    $("tab-login").addEventListener("click", function () { setAuthMode("login"); });
+    $("tab-register").addEventListener("click", function () { setAuthMode("register"); });
+
+    $("auth-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var email = $("auth-email").value.trim();
+      var pass = $("auth-pass").value;
+      if (!email || !pass) { toast("请填写邮箱和密码", "err"); return; }
+      if (authMode === "register" && pass.length < 10) { toast("密码至少 10 位", "err"); return; }
+      /* 滑块拼图验证门（登录与注册同用）——未通过则弹出滑块，通过后自动继续提交；每次认证重新验证 */
+      if (!(window.SliderCaptcha && window.SliderCaptcha.verified)) {
+        window.SliderCaptcha.show({ onSuccess: function () { $("auth-form").requestSubmit(); } });
+        return;
+      }
+      window.SliderCaptcha.reset();
+      var btn = $("auth-submit");
+      btn.disabled = true;
+      api(authMode, { email: email, password: pass }).then(function (j) {
+        if (authMode === "register") {
+          toast(j.message || "注册成功，请登录", "ok");
+          $("auth-pass").value = "";
+          setAuthMode("login");
+        } else {
+          toast("登录成功", "ok");
+          showLoggedIn((j && j.email) || email);
+        }
+      }).catch(function (err) {
+        if (!err.silent) toast(err.message || "操作失败", "err");
+      }).finally(function () { btn.disabled = false; });
+    });
+
+    $("btn-logout").addEventListener("click", function () {
+      // 真正调后端 logout：吊销服务端会话 + 清 gw_sess Cookie，防止刷新后被探测自动回登录态
+      var btn = $("btn-logout");
+      btn.disabled = true;
+      api("logout").catch(function () { /* 接口异常也照样回登录态 */ }).finally(function () {
+        btn.disabled = false;
+        showLoggedOut();
+        toast("已退出登录", "ok");
+      });
+    });
+
+    /* ---------- 邮箱验证视图逻辑（未验证账号强制进入） ---------- */
+    $("verify-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var code = $("verify-code").value.trim();
+      if (!/^\d{6}$/.test(code)) { toast("请输入 6 位数字验证码", "err"); return; }
+      var btn = $("verify-submit"); btn.disabled = true;
+      api("verify_code", { code: code }).then(function (j) {
+        toast(j.message || "邮箱验证通过", "ok");
+        $("verify-card").style.display = "none";
+        $("user-area").style.display = "";
+        loadResources();
+        loadTokens();
+      }).catch(function (err) {
+        if (!err.silent) toast(err.message || "验证失败", "err");
+      }).finally(function () { btn.disabled = false; });
+    });
+    $("verify-resend").addEventListener("click", function () {
+      var btn = $("verify-resend"); btn.disabled = true;
+      api("verify_send").then(function (j) {
+        toast(j.message || "验证码已重新发送", "ok");
+        var s = 60; btn.textContent = "重新发送 (" + s + "s)";
+        var t = setInterval(function () { s--; btn.textContent = "重新发送 (" + s + "s)"; if (s <= 0) { clearInterval(t); btn.textContent = "重新发送"; btn.disabled = false; } }, 1000);
+      }).catch(function (err) {
+        if (!err.silent) toast(err.message || "发送失败", "err");
+        btn.disabled = false;
+      });
+    });
+    $("verify-refresh").addEventListener("click", function () {
+      api("verify_status").then(function (j) {
+        if (j && j.ok && j.verified) { $("verify-card").style.display = "none"; $("user-area").style.display = ""; loadResources(); loadTokens(); toast("邮箱已验证，欢迎回来", "ok"); }
+        else { toast("尚未完成邮箱验证", "err"); }
+      }).catch(function () { toast("网络错误", true); });
+    });
+
+    /* ---------- 注销账号（删号：账号+全部会话+全部资源授权，二次确认+密码校验，不可恢复） ---------- */
+    (function () {
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "gw-btn gw-btn-danger gw-btn-sm";
+      delBtn.textContent = "注销账号";
+      delBtn.title = "删除本账号及其全部会话与资源授权（不可恢复）";
+      $("btn-logout").parentNode.appendChild(delBtn);
+      delBtn.addEventListener("click", function () {
+        if (!window.confirm("确认注销账号？将删除本账号、全部登录会话与资源授权，且不可恢复！")) return;
+        var pass = window.prompt("请输入当前账号密码以确认注销：", "") || "";
+        if (!pass) { toast("已取消注销", "err"); return; }
+        delBtn.disabled = true;
+        api("delete_account", { password: pass }).then(function (j) {
+          showLoggedOut();
+          $("auth-pass").value = "";
+          toast(j.message || "账号已注销", "ok");
+        }).catch(function (err) {
+          if (!err.silent) toast(err.message || "注销失败", "err");
+          delBtn.disabled = false;
+        });
+      });
+    })();
+
+    /* ---------- 资源列表（my_resources：P4 合并静态授权 + 自助登记，带 mode/status/在线态） ---------- */
+    function resBadges(r) {
+      var mode = r.mode === "agent" ? '<span class="res-badge mode-agent">Agent 反向</span>' : '<span class="res-badge mode-direct">公网直连</span>';
+      var st = r.status || "pending";
+      var stTxt = { approved: "已开通", online: "在线", pending: "待上线", offline: "离线", cleanup_due: "待清理（超7天未上线）" }[st] || st;
+      var stCls = { approved: "st-online", online: "st-online", pending: "st-pending", offline: "st-offline", cleanup_due: "st-cleanup_due" }[st] || "st-pending";
+      var badge = '<span class="res-badge ' + stCls + '">' + esc(stTxt) + "</span>";
+      if (r.mode === "agent" && r.online === true && (st === "online" || st === "offline")) badge = '<span class="res-badge st-online">在线</span>';
+      return mode + badge;
+    }
+    function loadResources() {
+      $("res-grid").innerHTML = '<div class="res-empty">加载中…</div>';
+      api("my_resources").then(function (j) {
+        var list = (j && j.resources) || [];
+        if (j && j.quota) {
+          $("quota-info").textContent = "已登记 " + j.quota.used + " / " + j.quota.max + " 台";
+        }
+        if (!list.length) {
+          $("res-grid").innerHTML =
+            '<div class="res-empty">暂无网关资源。可在上方「登记我的资源」自助登记（公网直连 / 内网 Agent 反向两种形态），管理员授权的资源也会自动出现在此处。</div>';
+          return;
+        }
+        window.__resList = list;
+        $("res-grid").innerHTML = list.map(function (r) {
+          var rid = r.resource_id || "";
+          var label = r.label || rid;
+          var isSelf = r.origin === "self";
+          var meta = "";
+          if (isSelf && r.backend && r.backend !== "-") meta += '<div class="res-meta">后端：' + esc(r.backend) + "</div>";
+          if (isSelf) meta += '<div class="res-meta">登记时间：' + esc(fmtLocalTime(r.created_at)) + "</div>";
+          return '<div class="gw-card res-card">' +
+            '<h3>' + esc(label) + ' ' + resBadges(r) + '</h3>' +
+            '<div class="rid">资源 ID：' + esc(rid) + '</div>' + meta +
+            '<div class="acts">' +
+              /* GW-BTNLAYOUT3：与 EasyRDP 卡片同构——有效期选择 + 签发；P4 增加编辑/删除 */
+              '<label style="font-size:.8rem;color:var(--text-dim);display:inline-flex;align-items:center;gap:4px;">有效期' +
+                '<select class="issue-ttl" data-rid="' + esc(rid) + '" style="padding:4px 6px;font:inherit;color:var(--text);background:var(--bg-card, #1a1d24);border:1px solid var(--border);border-radius:6px;">' +
+                  '<option value="600">10 分钟</option>' +
+                  '<option value="1800">30 分钟</option>' +
+                  '<option value="3600" selected>1 小时（默认）</option>' +
+                  '<option value="21600">6 小时</option>' +
+                  '<option value="86400">1 天</option>' +
+                  '<option value="604800">7 天</option>' +
+                  '<option value="2592000">30 天</option>' +
+                  '<option value="31536000">长期（约10年）</option>' +
+                '</select>' +
+              '</label>' +
+              '<button type="button" class="gw-btn gw-btn-primary gw-btn-sm" data-act="issue" data-rid="' + esc(rid) + '">签发 token</button>' +
+              '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-act="edit" data-rid="' + esc(rid) + '">编辑</button>' +
+              '<button type="button" class="gw-btn gw-btn-danger gw-btn-sm" data-act="revoke" data-rid="' + esc(rid) + '">删除</button>' +
+            '</div></div>';
+        }).join("");
+      }).catch(function (err) {
+        if (!err.silent) {
+          $("res-grid").innerHTML = '<div class="res-empty">加载失败：' + esc(err.message || "未知错误") + '</div>';
+        }
+      });
+    }
+
+    /* ---------- P4：资源登记（direct/agent 两形态，PHP 回环调网关探测/发 enrollment token） ---------- */
+    $("res-mode").addEventListener("change", function () {
+      var agent = $("res-mode").value === "agent";
+      $("res-host-wrap").style.display = agent ? "none" : "";
+    });
+    function hideEnrollPanel() { $("enroll-panel").style.display = "none"; }
+    $("enroll-close").addEventListener("click", hideEnrollPanel);
+    $("res-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var mode = $("res-mode").value;
+      var body = { mode: mode };
+      var label = $("res-label").value.trim();
+      if (label) body.label = label;
+      if (mode === "direct") {
+        body.host = $("res-host").value.trim();
+        body.port = parseInt($("res-port").value, 10) || 22;
+        if (!body.host) { toast("请填写 SSH 地址（公网 IP）", "err"); return; }
+        if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(body.host)) { toast("请填写合法的公网 IPv4 地址（网关不代查域名）", "err"); return; }
+      }
+      var btn = $("res-submit");
+      btn.disabled = true;
+      btn.textContent = "登记中…";
+      api("register_resource", body).then(function (j) {
+        toast(j.message || "资源已登记", "ok");
+        if (mode === "agent" && j.enrollment_token) {
+          $("enroll-token").textContent = j.enrollment_token;
+          $("enroll-rid").textContent = j.resource_id || "—";
+          $("enroll-ttl").textContent = "10 分钟（" + (j.enrollment_expires_in || 600) + " 秒）";
+          $("enroll-panel").style.display = "block";
+          $("enroll-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        $("res-form").reset();
+        $("res-port").value = 22;
+        loadResources();
+      }).catch(function (err) {
+        if (!err.silent) toast(err.message || "登记失败", "err");
+      }).finally(function () {
+        btn.disabled = false;
+        btn.textContent = "登记资源";
+      });
+    });
+
+    /* ---------- 已签发的 token 列表（GW-TOKENLIST-20261122 对齐 EasyRDP：my_issues 50 条） ---------- */
+    function fmtRemaining(sec) {
+      sec = Math.max(0, parseInt(sec, 10) || 0);
+      if (sec >= 31536000) return "长期";
+      var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600),
+          m = Math.floor((sec % 3600) / 60), s = sec % 60, out = "";
+      if (d) out += d + " 天 ";
+      if (d || h) out += h + " 小时 ";
+      if (d || h || m) out += m + " 分 ";
+      return out + s + " 秒";
+    }
+    function fmtLocalTime(ms) {
+      var d = new Date(parseInt(ms, 10) || 0);
+      if (isNaN(d.getTime()) || !d.getTime()) return "—";
+      var p = function (n) { return (n < 10 ? "0" : "") + n; };
+      return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+        p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+    }
+    /* GW-TOKSORT-20261122：列排序状态（localStorage 记忆，下次登录仍生效） */
+    var TOK_SORT = { key: null, dir: 1 };
+    try {
+      var _savedSort = JSON.parse(localStorage.getItem("gw_tok_sort") || "null");
+      if (_savedSort && _savedSort.key && _savedSort.dir) TOK_SORT = _savedSort;
+    } catch (e) {}
+    /* GW-TOKMGR-20261203：去掉 TLS 列（恒为「启用」，腾列宽给批量操作列） */
+    var TOK_SORT_COLS = [["time", "签发时间"], ["res", "资源 ID"], ["host", "网关地址"], ["port", "端口"], ["exp", "有效期"], ["status", "状态"]];
+    /* GW-TOKMGR-20261203：勾选集合（存 __tokList 全局下标，翻页/重渲染后仍保留） */
+    var TOK_SEL = new Set();
+    function tokSortVal(t, key) {
+      switch (key) {
+        case "time": { var v = parseInt(t.ts, 10) || 0; return v; }
+        case "res": return String(t.resource_id || "").toLowerCase();
+        case "host": return String((t.gateway || {}).host || "").toLowerCase();
+        case "port": return parseInt((t.gateway || {}).port, 10) || 0;
+        case "exp": return parseInt(t.expires_in, 10) || 0;
+        case "status": return (t.expired ? 1e12 : 0) + (parseInt(t.remaining, 10) || 0);
+      }
+      return 0;
+    }
+    function tokHeadHtml() {
+      /* GW-TOKMGR-20261203：首列勾选框（表头为「全选本页」） */
+      return '<th class="t-sel" title="全选/取消本页"><input type="checkbox" id="tok-selall"></th>' +
+        TOK_SORT_COLS.map(function (c) {
+          var arrow = "";
+          if (TOK_SORT.key === c[0]) arrow = '<span class="sort-arrow">' + (TOK_SORT.dir === 1 ? "▲" : "▼") + "</span>";
+          return '<th class="sortable" data-tsort="' + c[0] + '" title="点击排序">' + c[1] + arrow + "</th>";
+        }).join("") + "<th>token</th><th>操作</th>";
+    }
+    function loadTokens() {
+      api("my_issues").then(function (j) {
+        var list = (j && j.issues) || [];
+        TOK_SEL.clear(); // GW-TOKMGR：重新拉取后清空勾选（下标对应关系已变）
+        $("tok-title").style.display = "";
+        $("tok-divider").style.display = ""; // GW-DIVIDER-20261122
+        $("issue-history").style.display = "";
+        if (!list.length) {
+          $("tok-list").innerHTML = '<div class="tok-empty">尚未签发过 token。点击上方资源卡片的「签发 token」后，记录会出现在这里。</div>';
+          return;
+        }
+        window.__tokList = list;
+        renderTokenPage(1); // GW-TOKPAGE-20261122：分页渲染，默认第 1 页（10 条/页）
+      }).catch(function (err) {
+        if (!err.silent) {
+          $("tok-title").style.display = "";
+          $("issue-history").style.display = "";
+          $("tok-list").innerHTML = '<div class="tok-empty">加载失败：' + esc(err.message || "未知错误") + '</div>';
+        }
+      });
+    }
+    /* GW-TOKPAGE-20261122：客户端分页（数据源为最近 50 条），默认 10 条/页；GW-PGFULL-20261122：每页条数从 localStorage 记忆恢复 */
+    var TOK_PAGE_SIZE = Math.min(50, Math.max(1, parseInt(localStorage.getItem("gw_tok_page_size"), 10) || 10));
+    var tokCurrentPage = 1;
+    function tokRowHtml(t, i) {
+      var tok = esc(t.token || "");
+      var gw = t.gateway || {};
+      var host = gw.host || "easyssh.cn";
+      var port = gw.port != null && gw.port > 0 ? gw.port : 443;
+      var stopped = t.stopped === true; // GW-TOKMGR-20261203：已停止（token 源文已抹除）
+      var expTxt = t.expires_in >= 31536000 ? "长期（约10年）"
+        : t.expires_in >= 86400 ? Math.round(t.expires_in / 86400) + " 天"
+        : t.expires_in >= 3600 ? Math.round(t.expires_in / 3600) + " 小时"
+        : Math.round(t.expires_in / 60) + " 分钟";
+      /* GW-TOKMGR：状态列——已停止 > 已过期 > 倒数 */
+      var statusCell = stopped
+        ? '<td class="tok-stopped-badge">已停止</td>'
+        : (t.expired
+          ? '<td class="tok-expired-badge">已过期</td>'
+          /* GW-TOKTICK-20261122：data-rem 剩余秒数，供每秒异步倒数刷新 */
+          : '<td class="tok-active" data-rem="' + parseInt(t.remaining, 10) + '">剩余 ' + esc(fmtRemaining(t.remaining)) + '</td>');
+      /* GW-TOKMGR：token 列——已停止显示占位说明；未停止默认脱敏前 8 位 */
+      var tokCell = stopped
+        ? '<span class="tok-masked">（已停止，源文已抹除）</span>'
+        : tok.slice(0, 8) + '<span class="tok-masked">…</span>';
+      /* GW-TOKMGR：操作列——显示/复制/停止（已停止或已过期不再给停止）+ 删除（恒可用） */
+      var actsCell = '<td class="t-acts" style="white-space:nowrap;">';
+      if (!stopped) {
+        actsCell +=
+          '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-show="' + i + '">显示</button> ' +
+          '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-copy="' + i + '">复制</button> ';
+        if (!t.expired) {
+          actsCell += '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-stop="' + i + '" title="标记失效并尽力网关即时吊销">停止</button> ';
+        }
+      }
+      actsCell += '<button type="button" class="gw-btn gw-btn-danger gw-btn-sm" data-tok-del="' + i + '">删除</button></td>';
+      return '<tr' + (stopped ? ' class="tok-row-stopped"' : '') + '>' +
+        '<td class="t-sel"><input type="checkbox" data-tok-sel="' + i + '"' + (TOK_SEL.has(i) ? ' checked' : '') + '></td>' +
+        '<td class="t-time"><a class="t-time-link" data-tok-detail="' + i + '">' + esc(fmtLocalTime(t.ts)) + '</a></td>' +
+        '<td class="t-res">' + esc(t.resource_id || "—") + '</td>' +
+        '<td class="t-host">' + esc(host) + '</td>' +
+        '<td class="t-port">' + esc(String(port)) + '</td>' +
+        '<td class="t-exp">' + esc(expTxt) + '</td>' +
+        statusCell +
+        '<td class="t-tok" data-shown="' + (stopped ? "1" : "0") + '" data-idx="' + i + '">' + tokCell + '</td>' +
+        actsCell +
+      '</tr>';
+    }
+    function renderTokenPage(page) {
+      var list = window.__tokList || [];
+      /* GW-TOKSORT-20261122：按记忆的排序键对全量数据排序后再分页 */
+      if (TOK_SORT.key) {
+        var sk = TOK_SORT.key, sdir = TOK_SORT.dir;
+        list = list.slice().sort(function (a, b) {
+          var va = tokSortVal(a, sk), vb = tokSortVal(b, sk);
+          if (va < vb) return -sdir;
+          if (va > vb) return sdir;
+          return 0;
+        });
+      }
+      var total = list.length;
+      var pages = Math.max(1, Math.ceil(total / TOK_PAGE_SIZE));
+      window.__tokPages = pages; /* 供跳页输入框越界钳制 */
+      page = Math.min(Math.max(1, page), pages);
+      tokCurrentPage = page;
+      var start = (page - 1) * TOK_PAGE_SIZE;
+      var rows = list.slice(start, start + TOK_PAGE_SIZE);
+      /* GW-TOKMGR-20261203：记录本页全局下标（供全选本页），渲染批量工具条 */
+      window.__tokPageIdx = rows.map(function (t, k) { return start + k; });
+      /* GW-TOKMGR：清掉已不存在的下标（列表刷新后可能变短） */
+      Array.from(TOK_SEL).forEach(function (ix) { if (ix >= total) TOK_SEL.delete(ix); });
+      var toolbar = '<div class="tok-toolbar">' +
+        '<span class="tk-selinfo" id="tok-selinfo">已选 ' + TOK_SEL.size + ' 条</span>' +
+        '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-batch="stop" id="tok-batch-stop"' + (TOK_SEL.size ? '' : ' disabled') + '>批量停止</button>' +
+        '<button type="button" class="gw-btn gw-btn-danger gw-btn-sm" data-tok-batch="del" id="tok-batch-del"' + (TOK_SEL.size ? '' : ' disabled') + '>批量删除</button>' +
+        '<span class="tk-selinfo">停止 = 标记失效并尽力网关即时吊销 · 删除 = 仅移除本列表记录</span>' +
+      '</div>';
+      $("tok-list").innerHTML =
+        toolbar +
+        '<table class="tok-table"><thead><tr>' +
+          tokHeadHtml() +
+        '</tr></thead><tbody>' +
+        rows.map(function (t, k) { return tokRowHtml(t, start + k); }).join("") +
+        '</tbody></table>' + tokPagerHtml(page, pages, total);
+      startTokCountdown(); // GW-TOKTICK-20261122：渲染完启动/续期每秒倒数
+    }
+    /* GW-TOKMGR-20261203：同步工具条按钮态（勾选变化后调用） */
+    function tokUpdateBatchBtns() {
+      var info = $("tok-selinfo");
+      if (info) info.textContent = "已选 " + TOK_SEL.size + " 条";
+      var bs = $("tok-batch-stop"), bd = $("tok-batch-del");
+      if (bs) bs.disabled = TOK_SEL.size === 0;
+      if (bd) bd.disabled = TOK_SEL.size === 0;
+    }
+    /* GW-TOKSORT-20261122：表头点击排序（同键二次点击反转方向，写入 localStorage） */
+    $("tok-list").addEventListener("click", function (e) {
+      var th = e.target.closest("th.sortable");
+      if (!th) return;
+      var key = th.getAttribute("data-tsort");
+      if (TOK_SORT.key === key) TOK_SORT.dir = -TOK_SORT.dir;
+      else { TOK_SORT.key = key; TOK_SORT.dir = 1; }
+      try { localStorage.setItem("gw_tok_sort", JSON.stringify(TOK_SORT)); } catch (err) {}
+      renderTokenPage(1);
+    });
+    function tokPagerHtml(page, pages, total) {
+      /* 页码窗口：当前页两侧各 1 页 + 首尾页（跨度大时省略号） */
+      var nums = [], seen = {};
+      [1, pages, page - 1, page, page + 1].forEach(function (n) {
+        if (n >= 1 && n <= pages && !seen[n]) { seen[n] = 1; nums.push(n); }
+      });
+      nums.sort(function (a, b) { return a - b; });
+      var btns = '';
+      nums.forEach(function (n, idx) {
+        if (idx > 0 && n - nums[idx - 1] > 1) btns += '<span class="pg-gap">…</span>';
+        btns += '<button type="button" class="pg-btn' + (n === page ? ' on' : '') + '" data-tok-page="' + n + '">' + n + '</button>';
+      });
+      var tokFrom = total === 0 ? 0 : (page - 1) * TOK_PAGE_SIZE + 1;
+      var tokTo = Math.min(total, page * TOK_PAGE_SIZE);
+      return '<div class="tok-pager">' +
+        '<span class="pg-info">当前显示第 ' + tokFrom + ' - ' + tokTo + ' 条 · 共 ' + total + ' 条 · 第 ' + page + '/' + pages + ' 页' +
+          /* GW-PGSIZE-20261122：每页条数选择 */
+          '<span style="margin-left:12px;">每页 ' +
+          /* GW-PGSIZE2-20261122：自定义输入框（1-50，数据源上限 50 条） */
+          '<input type="number" class="pg-size" min="1" max="50" value="' + TOK_PAGE_SIZE + '" style="width:64px;padding:3px 8px;font:inherit;font-size:.84rem;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:6px;text-align:center;">' +
+          ' 条</span>' +
+        '</span>' +
+        '<span class="pg-btns">' +
+          /* GW-PGFULL-20261122：首页/末页按钮 */
+          '<button type="button" class="pg-btn" data-tok-page="1"' + (page <= 1 ? ' disabled' : '') + '>« 首页</button>' +
+          '<button type="button" class="pg-btn" data-tok-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>‹</button>' +
+          btns +
+          '<button type="button" class="pg-btn" data-tok-page="' + (page + 1) + '"' + (page >= pages ? ' disabled' : '') + '>›</button>' +
+          '<button type="button" class="pg-btn" data-tok-page="' + pages + '"' + (page >= pages ? ' disabled' : '') + '>末页 »</button>' +
+        '</span>' +
+        /* PGJUMP-20261128：跳页输入框（多页时显示，回车/change 直达，越界钳制） */
+        (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" data-tok-jump="1" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + page + '" style="width:56px;padding:3px 8px;font:inherit;font-size:.84rem;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:6px;text-align:center;"> / ' + pages + ' 页</span>' : '') +
+        '</div>';
+    }
+    /* GW-TOKTICK-20261122：剩余 xx 分 xx 秒 每秒异步倒数刷新 */
+    var tokCountdownTimer = null;
+    function startTokCountdown() {
+      if (tokCountdownTimer) return; // 全局只保留一个定时器
+      tokCountdownTimer = setInterval(function () {
+        var cells = document.querySelectorAll("#tok-list [data-rem]");
+        if (!cells.length) return; // 列表被清空/未登录时静默待命
+        cells.forEach(function (cell) {
+          var left = parseInt(cell.getAttribute("data-rem"), 10) - 1;
+          if (left <= 0) {
+            cell.className = "tok-expired-badge";
+            cell.removeAttribute("data-rem");
+            cell.textContent = "已过期";
+          } else {
+            cell.setAttribute("data-rem", String(left));
+            cell.textContent = "剩余 " + fmtRemaining(left);
+          }
+        });
+      }, 1000);
+    }
+    /* GW-TOKMGR-20261203：停止/删除统一出口（keys = my_issues 的 k/ts 毫秒数组） */
+    function tokOp(action, keys, doneMsg) {
+      return api(action, { keys: keys }).then(function (j) {
+        toast(j.message || doneMsg, "ok");
+      }).catch(function (err) {
+        if (!err.silent) toast(err.message || "操作失败", "err");
+      }).finally(function () {
+        TOK_SEL.clear();
+        loadTokens(); // 停止/删除后以服务端状态为准，重新拉取渲染
+      });
+    }
+    /* GW-TOKMGR：勾选下标 → 服务端回传键数组（k = 签发时间毫秒） */
+    function tokKeysOf(indexes) {
+      return indexes.map(function (i) {
+        var t = (window.__tokList || [])[i];
+        return t && t.k != null ? t.k : null;
+      }).filter(function (k) { return k != null; });
+    }
+    // 列表交互（事件委托）：全选 / 勾选 / 翻页 / 显示 / 隐藏 / 复制 / 停止 / 删除 / 批量
+    $("tok-list").addEventListener("click", function (e) {
+      /* GW-TOKMGR：表头全选本页 */
+      var selAll = e.target.closest("#tok-selall");
+      if (selAll) {
+        var pageIdx = window.__tokPageIdx || [];
+        pageIdx.forEach(function (ix) { if (selAll.checked) TOK_SEL.add(ix); else TOK_SEL.delete(ix); });
+        renderTokenPage(tokCurrentPage); // 重渲染恢复勾选框状态
+        return;
+      }
+      /* GW-TOKMGR：单行勾选 */
+      var sel = e.target.closest("[data-tok-sel]");
+      if (sel) {
+        var si = parseInt(sel.getAttribute("data-tok-sel"), 10);
+        if (sel.checked) TOK_SEL.add(si); else TOK_SEL.delete(si);
+        tokUpdateBatchBtns();
+        return;
+      }
+      var dt = e.target.closest("[data-tok-detail]");
+      if (dt) { showTokDetail(parseInt(dt.getAttribute("data-tok-detail"), 10)); return; }
+      var pg = e.target.closest("[data-tok-page]");
+      if (pg && !pg.disabled) { renderTokenPage(parseInt(pg.getAttribute("data-tok-page"), 10)); return; }
+      /* GW-TOKMGR：单条停止 */
+      var stopBtn = e.target.closest("[data-tok-stop]");
+      if (stopBtn) {
+        var sti = parseInt(stopBtn.getAttribute("data-tok-stop"), 10);
+        var stt = (window.__tokList || [])[sti];
+        if (!stt || stt.stopped) return;
+        if (!window.confirm("确认停止该 token？\n\n停止后：该记录标记「已停止」，token 源文将被抹除（此后不可再复制）；\n网关支持吊销时立即失效，否则在剩余有效期内自然失效。")) return;
+        stopBtn.disabled = true;
+        tokOp("stop_issues", tokKeysOf([sti]), "已停止");
+        return;
+      }
+      /* GW-TOKMGR：单条删除（仅移除列表记录与留痕，不影响网关侧剩余有效期） */
+      var delBtn = e.target.closest("[data-tok-del]");
+      if (delBtn) {
+        var di = parseInt(delBtn.getAttribute("data-tok-del"), 10);
+        var dtok = (window.__tokList || [])[di];
+        if (!dtok) return;
+        if (!window.confirm("确认删除该条签发记录？\n\n仅从列表移除记录与留痕；token 本身在网关侧仍按原有效期自然过期。")) return;
+        delBtn.disabled = true;
+        tokOp("delete_issues", tokKeysOf([di]), "已删除");
+        return;
+      }
+      /* GW-TOKMGR：批量停止 / 批量删除 */
+      var batchBtn = e.target.closest("[data-tok-batch]");
+      if (batchBtn && !batchBtn.disabled) {
+        var bact = batchBtn.getAttribute("data-tok-batch");
+        var idxs = Array.from(TOK_SEL);
+        if (!idxs.length) return;
+        if (bact === "stop") {
+          var stopKeys = tokKeysOf(idxs.filter(function (ix) {
+            var t = (window.__tokList || [])[ix];
+            return t && !t.stopped && !t.expired;
+          }));
+          if (!stopKeys.length) { toast("所选记录均已停止/已过期，无需停止", "err"); return; }
+          if (!window.confirm("确认批量停止所选 " + stopKeys.length + " 条 token？\n\n停止后：记录标记「已停止」，token 源文将被抹除（此后不可再复制）；\n网关支持吊销时立即失效，否则在剩余有效期内自然失效。")) return;
+          batchBtn.disabled = true;
+          tokOp("stop_issues", stopKeys, "已批量停止");
+        } else if (bact === "del") {
+          var delKeys = tokKeysOf(idxs);
+          if (!delKeys.length) { toast("所选记录无效", "err"); return; }
+          if (!window.confirm("确认批量删除所选 " + delKeys.length + " 条记录？\n\n仅从列表移除记录与留痕；token 本身在网关侧仍按原有效期自然过期。")) return;
+          batchBtn.disabled = true;
+          tokOp("delete_issues", delKeys, "已批量删除");
+        }
+        return;
+      }
+      var showBtn = e.target.closest("[data-tok-show]");
+      var copyBtn = e.target.closest("[data-tok-copy]");
+      if (showBtn) {
+        var i = parseInt(showBtn.getAttribute("data-tok-show"), 10);
+        var t = (window.__tokList || [])[i];
+        if (!t || t.stopped) return; // GW-TOKMGR：已停止记录源文已抹除，不可显示
+        var txt = showBtn.closest("tr").querySelector(".t-tok");
+        var shown = txt.getAttribute("data-shown") === "1";
+        if (shown) {
+          txt.setAttribute("data-shown", "0");
+          txt.innerHTML = esc(t.token).slice(0, 8) + '<span class="tok-masked">…</span>';
+          showBtn.textContent = "显示";
+        } else {
+          txt.setAttribute("data-shown", "1");
+          txt.textContent = t.token;
+          showBtn.textContent = "隐藏";
+        }
+      } else if (copyBtn) {
+        var j = parseInt(copyBtn.getAttribute("data-tok-copy"), 10);
+        var tok = (window.__tokList || [])[j];
+        if (!tok || tok.stopped) return;
+        copyText(tok.token, function () { toast("token 已复制到剪贴板", "ok"); });
+      }
+    });
+    /* GW-PGSIZE2-20261122：自定义每页条数（1-50 越界钳制，重置回第 1 页并重渲染）；PGJUMP-20261128：跳页直达 */
+    $("tok-list").addEventListener("change", function (e) {
+      var jp = e.target.closest("[data-tok-jump]");
+      if (jp) {
+        var tv = parseInt(jp.value, 10);
+        if (isFinite(tv)) {
+          var tmx = parseInt(jp.getAttribute("data-maxpages"), 10) || parseInt(window.__tokPages, 10) || 1;
+          renderTokenPage(Math.min(Math.max(1, tv), tmx));
+        }
+        return;
+      }
+      var sz = e.target.closest(".pg-size");
+      if (!sz) return;
+      var v = parseInt(sz.value, 10);
+      if (isNaN(v)) v = 10;
+      TOK_PAGE_SIZE = Math.min(50, Math.max(1, v));
+      localStorage.setItem("gw_tok_page_size", String(TOK_PAGE_SIZE)); /* GW-PGFULL-20261122：记忆每页条数 */
+      renderTokenPage(1);
+    });
+
+    /* GW-TOKDETAIL-20261122：点击签发时间弹出该记录完整详情（同签发成功卡片表格） */
+    function showTokDetail(i) {
+      var t = (window.__tokList || [])[i];
+      if (!t) return;
+      var gw = t.gateway || {};
+      var host = gw.host || "easyssh.cn";
+      var port = gw.port != null && gw.port > 0 ? gw.port : 443;
+      var ein = parseInt(t.expires_in, 10) || 0;
+      var expTxt = ein >= 31536000 ? "长期（约10年）"
+        : ein >= 86400 ? Math.round(ein / 86400) + " 天"
+        : ein >= 3600 ? Math.round(ein / 3600) + " 小时"
+        : Math.round(ein / 60) + " 分钟";
+      /* GW-TOKMGR-20261203：已停止记录在详情中展示状态且不再给出 token 源文 */
+      var stopped = t.stopped === true;
+      var status = stopped
+        ? '<span class="tok-stopped-badge">已停止</span>'
+        : (t.expired
+          ? '<span class="tok-expired-badge">已过期</span>'
+          : '<span class="tok-active">剩余 ' + esc(fmtRemaining(t.remaining)) + '</span>');
+      var tokRowCell = stopped
+        ? '<span class="tok-masked">（已停止，源文已抹除）</span>'
+        : esc(t.token || "");
+      var old = document.getElementById("tok-modal-mask");
+      if (old) old.remove();
+      var mask = document.createElement("div");
+      mask.id = "tok-modal-mask";
+      mask.className = "tok-modal-mask";
+      mask.innerHTML =
+        '<div class="tok-modal">' +
+          '<h3>签发详情<span style="font-size:.82rem;font-weight:400;color:var(--text-dim);">记录 #' + (i + 1) + '</span>' +
+            '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" id="tok-modal-close">✕ 关闭</button></h3>' +
+          '<table class="cfg-table">' +
+            '<tr><td>签发时间</td><td>' + esc(fmtLocalTime(t.ts)) + '</td></tr>' +
+            '<tr><td>资源 ID</td><td>' + esc(t.resource_id || "—") + '</td></tr>' +
+            '<tr><td>网关地址</td><td>' + esc(host) + '</td></tr>' +
+            '<tr><td>端口</td><td>' + port + '</td></tr>' +
+            '<tr><td>TLS</td><td>启用</td></tr>' +
+            '<tr><td>认证方式</td><td>Token（JWT）</td></tr>' +
+            '<tr><td>有效期</td><td>' + esc(expTxt) + '（' + ein + ' 秒）</td></tr>' +
+            '<tr><td>状态</td><td>' + status + '</td></tr>' +
+            '<tr><td>token</td><td style="font-family:var(--font-mono);font-size:.78rem;color:var(--accent);word-break:break-all;">' + tokRowCell + '</td></tr>' +
+          '</table>' +
+          (stopped ? '' :
+          '<div style="margin-top:16px;display:flex;gap:10px;">' +
+            '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm btn-copy" data-copy-target="tok-detail-token">复制 token</button>' +
+          '</div>') +
+          '<span id="tok-detail-token" style="position:absolute;opacity:0;pointer-events:none;">' + esc(t.token || "") + '</span>' +
+        '</div>';
+      document.body.appendChild(mask);
+      mask.addEventListener("click", function (e) {
+        if (e.target === mask || e.target.id === "tok-modal-close") mask.remove();
+      });
+    }
+
+    /* ---------- 签发 / 编辑 / 删除（事件委托） ---------- */
+    $("res-grid").addEventListener("click", function (e) {
+      var btn = e.target.closest("[data-act]");
+      if (!btn) return;
+      var rid = btn.getAttribute("data-rid");
+      var act = btn.getAttribute("data-act");
+      if (act === "issue") {
+        btn.disabled = true;
+        btn.textContent = "签发中…";
+        /* GW-TTL-20261122：读取有效期选择（白名单由服务端兜底） */
+        var ttlSel = document.querySelector('.issue-ttl[data-rid="' + rid + '"]');
+        var ttl = ttlSel ? parseInt(ttlSel.value, 10) || 600 : 600;
+        api("issue", { resource_id: rid, ttl_seconds: ttl }).then(function (j) {
+          renderIssue(j, rid);
+          loadTokens(); // GW-TOKPAGE-20261122：签发成功后刷新已签发列表
+          toast("token 签发成功", "ok");
+        }).catch(function (err) {
+          if (!err.silent) toast(err.message || "签发失败", "err");
+        }).finally(function () {
+          btn.disabled = false;
+          btn.textContent = "签发 token";
+        });
+      } else if (act === "edit") {
+        // P4：编辑 label/backend（mode 不可改，由服务端强制）
+        var r = ((window.__resList || []).filter(function (x) { return x.resource_id === rid; })[0]) || {};
+        var label = window.prompt("修改资源名称（留空保持不变）：", r.label || "") ;
+        if (label === null) return;
+        var body = { resource_id: rid };
+        if (label.trim() !== "") body.label = label.trim();
+        if (r.mode !== "agent") {
+          var host = window.prompt("修改 SSH 地址（公网 IP，留空保持不变）：", (r.backend || "").split(":")[0] || "");
+          if (host === null) return;
+          if (host.trim() !== "") {
+            if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host.trim())) { toast("请填写合法的公网 IPv4 地址", "err"); return; }
+            body.host = host.trim();
+            var port = window.prompt("修改端口：", (r.backend || "").split(":")[1] || "22");
+            if (port === null) return;
+            body.port = parseInt(port, 10) || 22;
+          }
+        }
+        if (!body.label && !body.host) { toast("未做任何修改", "err"); return; }
+        btn.disabled = true;
+        api("update_resource", body).then(function (j) {
+          toast(j.message || "资源已更新", "ok");
+          loadResources();
+        }).catch(function (err) {
+          if (!err.silent) toast(err.message || "更新失败", "err");
+        }).finally(function () { btn.disabled = false; });
+      } else if (act === "revoke") {
+        if (!window.confirm("确认删除资源「" + rid + "」？\n\n将删除授权并通知网关摘除（Agent 通道随即断开，进行中的 SSH 会话会中断），不可恢复。")) return;
+        btn.disabled = true;
+        api("delete_resource", { resource_id: rid }).then(function (j) {
+          toast(j.message || "资源已删除", "ok");
+          hideIssuePanel();
+          hideEnrollPanel();
+          loadResources(); // 删除后刷新列表
+        }).catch(function (err) {
+          if (!err.silent) toast(err.message || "删除失败", "err");
+          btn.disabled = false;
+        });
+      }
+    });
+
+    /* ---------- 签发结果面板 ---------- */
+    function hideIssuePanel() { $("issue-panel").style.display = "none"; }
+    // GW-ISSUECLOSE-20261122：签发结果卡片手动关闭
+    $("issue-close").addEventListener("click", hideIssuePanel);
+    function renderIssue(j, rid) {
+      var gw = j.gateway || {};
+      $("issue-token").textContent = j.token || "";
+      $("cfg-host").textContent = gw.host || "easyssh.cn";
+      $("cfg-port").textContent = String(gw.port != null ? gw.port : 443);
+      $("cfg-resource").textContent = j.resource_id || rid;
+      var ein = j.expires_in != null ? parseInt(j.expires_in, 10) : 600;
+      var human = ein >= 31536000 ? "长期（约10年）"
+        : ein >= 86400 ? Math.round(ein / 86400) + " 天"
+        : ein >= 3600 ? Math.round(ein / 3600) + " 小时"
+        : Math.round(ein / 60) + " 分钟";
+      /* GW-TOKENLIST2-20261122：expires_in 改为中文优先展示 */
+      $("cfg-expires").textContent = human + "（" + ein + " 秒）";
+      $("issue-hint").textContent = j.hint ||
+        "在 EasySSH 客户端「网关（可选）」中按以上参数填写，认证方式选 Token（JWT）";
+      $("issue-panel").style.display = "block";
+      $("issue-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    /* ---------- 复制按钮（clipboard API + 降级） ---------- */
+    function copyText(text, done) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+    function fallbackCopy(text, done) {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败，请手动选择复制", "err"); }
+      document.body.removeChild(ta);
+    }
+    document.addEventListener("click", function (e) {
+      var btn = e.target.closest(".btn-copy");
+      if (!btn) return;
+      var target = $(btn.getAttribute("data-copy-target"));
+      if (!target) return;
+      copyText(target.textContent, function () { toast("已复制到剪贴板", "ok"); });
+    });
+
+    /* ---------- 初始化 ---------- */
+    // GW-EMAIL-20261122：先探 verify_status 拿到真实邮箱显示登录身份（与 EasyRDP 口径一致），
+    // 不再依赖 my_resources（其响应不含 email）
+    api("verify_status").then(function (j) {
+      showLoggedIn((j && j.email) || "已登录");
+    }).catch(function () { /* 401 已由 api() 统一处理 */ });
+  })();
+  </script>
+  <!-- 访客统计打点(隐藏,1x1 GIF,与其他站页一致;不含任何用户凭据) -->
+  <script>(function(){try{var p=location.pathname.split("/").pop()||"gw-admin.html";var r="";try{if(document.referrer)r=document.referrer;}catch(e){}new Image().src="/api/visit/track.php?p="+encodeURIComponent(p)+"&r="+encodeURIComponent(r)+"&t="+Date.now();}catch(e){}})();</script>
+</body>
+</html>

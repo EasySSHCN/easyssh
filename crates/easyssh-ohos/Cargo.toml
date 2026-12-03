@@ -1,0 +1,50 @@
+[package]
+name = "easyssh-ohos"
+version = "0.1.0"
+edition = "2021"
+description = "EasySSH HarmonyOS/OpenHarmony NAPI native bridge (russh over Node-API/ArkTS)"
+
+# 独立 crate：不加入 EasySSH workspace，避免影响桌面 (src-tauri) 发布构建。
+# 空 [workspace] 表 = 声明独立于上级 EasySSH workspace。
+[workspace]
+
+# 依赖 easyssh-core（path）+ russh 0.45（与 src-tauri 同版本）+ napi-ohos。
+
+[lib]
+name = "easyssh_napi"
+# cdylib = libeasyssh_napi.so，由 ArkTS `import xxx from 'libeasyssh_napi.so'` 加载
+crate-type = ["cdylib"]
+
+[dependencies]
+# OpenHarmony Node-API 绑定（napi-rs 的 ohos 适配 fork，见 ohos.rs）
+napi-ohos = { version = "1", features = ["napi8", "async", "tokio_rt"] }
+napi-derive-ohos = "1"
+# 纯 Rust SSH 栈（桌面版同款）
+russh = "0.45"
+russh-keys = "0.45"
+tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
+async-trait = "0.1"
+# onData TSFN 通道的 base64 编码（字节级无损，xterm.write(Uint8Array)）
+base64 = "0.22"
+# EasySSH 核心（加密/凭据，纯 Rust）
+easyssh-core = { path = "../easyssh-core" }
+# W2 私钥/PPK：OpenSSH 私钥 + PuTTY PPK v2/v3 解析（桌面版 src-tauri/src/ppk.rs 同款逻辑）
+# hmac/sha1/rand 已在依赖树（russh 传递依赖），显式声明仅固定版本复用
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+# 2.3 网关隧道：HTTP 登录 + WSS 隧道 + 本地 TCP listener（纯 Rust rustls 栈，无 openssl）
+tokio-tungstenite = { version = "0.23", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+webpki-roots = "0.26"
+futures-util = "0.3"
+http = "1"
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

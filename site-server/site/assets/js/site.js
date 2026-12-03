@@ -244,7 +244,7 @@
   }
 
   /** changelog 页：完整更新日志时间线（分页显示） */
-  var CHANGELOG_PAGE_SIZE = 10; // 每页显示的版本条目数
+  var CHANGELOG_PAGE_SIZE = Math.max(1, parseInt(localStorage.getItem("changelog_page_size"), 10) || 10); // 每页显示的版本条目数（localStorage 记忆）
   var changelogPage = 1;
 
   function renderChangelog(data) {
@@ -281,14 +281,17 @@
     renderChangelogPager(root, pages, total);
   }
 
-  /** changelog 分页控件：上一页 / 页码 / 下一页 */
+  /** changelog 分页控件：区间信息 / 首页/上一页/页码/下一页/末页 / 每页条数(数字输入框) / 跳页(完整分页六要素) */
   function renderChangelogPager(root, pages, total) {
-    if (pages <= 1) return;
+    var from = total === 0 ? 0 : (changelogPage - 1) * CHANGELOG_PAGE_SIZE + 1;
+    var to = Math.min(total, changelogPage * CHANGELOG_PAGE_SIZE);
     var nav = document.createElement("nav");
     nav.className = "pager";
-    nav.setAttribute("aria-label", "更新日志分页");
+    nav.setAttribute("aria-label", t("更新日志分页"));
 
     var html = '<button type="button" class="pager-btn"' +
+      (changelogPage <= 1 ? " disabled" : "") + ' data-page="1">' + t("« 首页") + '</button>' +
+      '<button type="button" class="pager-btn"' +
       (changelogPage <= 1 ? " disabled" : "") + ' data-page="' + (changelogPage - 1) + '">' + t("‹ 上一页") + '</button>';
 
     // 页码较多时折叠显示：1 … p-1 p p+1 … 末页
@@ -308,9 +311,21 @@
     });
 
     html += '<button type="button" class="pager-btn"' +
-      (changelogPage >= pages ? " disabled" : "") + ' data-page="' + (changelogPage + 1) + '">' + t("下一页 ›") + '</button>';
+      (changelogPage >= pages ? " disabled" : "") + ' data-page="' + (changelogPage + 1) + '">' + t("下一页 ›") + '</button>' +
+      '<button type="button" class="pager-btn"' +
+      (changelogPage >= pages ? " disabled" : "") + ' data-page="' + pages + '">' + t("末页 »") + '</button>';
 
-    html += '<span class="pager-info">' + t("共 ") + total + t(" 个版本 · 第 ") + changelogPage + t(" / ") + pages + t(" 页") + '</span>';
+    html += '<span class="pager-info">' + t("当前显示第 ") + from + " - " + to + t(" 条 · 共 ") + total + t(" 条 · 第 ") + changelogPage + t(" / ") + pages + t(" 页") + '</span>';
+    /* 每页条数：数字输入框（min=1/max=数据总量，越界钳制，变更后回第 1 页，localStorage 记忆） */
+    html += '<label class="pager-size" style="display:inline-flex;align-items:center;gap:6px;">' + t("每页") +
+      '<input type="number" id="changelogPageSize" min="1" max="' + Math.max(1, total) + '" value="' + CHANGELOG_PAGE_SIZE + '" style="width:56px;background:var(--c-bg,#111827);color:var(--c-text,#e5e7eb);border:1px solid var(--c-border,#374151);border-radius:6px;padding:2px 6px;text-align:center;">' +
+      t(" 条") + '</label>';
+    /* 跳页输入框（多页时显示） */
+    if (pages > 1) {
+      html += '<label class="pager-jump" style="display:inline-flex;align-items:center;gap:6px;">' + t("跳至") +
+        '<input type="number" id="changelogJump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + changelogPage + '" style="width:56px;background:var(--c-bg,#111827);color:var(--c-text,#e5e7eb);border:1px solid var(--c-border,#374151);border-radius:6px;padding:2px 6px;text-align:center;">' +
+        " / " + pages + t(" 页") + '</label>';
+    }
     nav.innerHTML = html;
     root.appendChild(nav);
 
@@ -324,6 +339,32 @@
       // 翻页后回到日志区顶部，保持阅读位置
       root.scrollIntoView({ behavior: "smooth", block: "start" });
     });
+    var sizeInput = document.getElementById("changelogPageSize");
+    if (sizeInput) {
+      sizeInput.addEventListener("change", function () {
+        var v = parseInt(sizeInput.value, 10);
+        if (!isFinite(v)) v = 10;
+        if (v < 1) v = 1;
+        var maxTotal = parseInt(sizeInput.getAttribute("max"), 10) || 100;
+        if (v > maxTotal) v = maxTotal;
+        sizeInput.value = v;
+        CHANGELOG_PAGE_SIZE = v;
+        changelogPage = 1;
+        try { localStorage.setItem("changelog_page_size", String(v)); } catch (err) {}
+        renderChangelog(latestData);
+      });
+    }
+    var jumpInput = document.getElementById("changelogJump");
+    if (jumpInput) {
+      jumpInput.addEventListener("change", function () {
+        var v = parseInt(jumpInput.value, 10);
+        if (!isFinite(v)) return;
+        var mx = parseInt(jumpInput.getAttribute("data-maxpages"), 10) || 1;
+        changelogPage = Math.min(Math.max(1, v), mx);
+        renderChangelog(latestData);
+        root.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
   }
 
   /** 极简 markdown 行内转换：**加粗** 与 `代码` */
@@ -502,32 +543,63 @@
           var start = (fbPage - 1) * fbSize;
           var slice = items.slice(start, start + fbSize);
           var html = slice.map(function (it, i) { return fbItemHtml(it, start + i); }).join("");
+          /* 完整分页六要素：区间信息 / 首页/上一页/页码/下一页/末页 / 每页条数 / 跳页 */
+          var fbNums = [];
+          for (var fp = 1; fp <= pages; fp++) {
+            if (fp === 1 || fp === pages || Math.abs(fp - fbPage) <= 1) fbNums.push(fp);
+            else if (fbNums[fbNums.length - 1] !== "…") fbNums.push("…");
+          }
+          var fbNumsHtml = fbNums.map(function (n) {
+            if (n === "…") return '<span class="pager-ellipsis">…</span>';
+            return '<button type="button" class="pager-btn fbNum' + (n === fbPage ? " active" : "") + '" data-fbnum="' + n + '">' + n + '</button>';
+          }).join("");
           html += '<div style="display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:14px;color:var(--c-text-dim);font-size:13px;">' +
-            "<span>" + t("当前显示第 ") + (total ? start + 1 : 0) + " - " + (start + slice.length) + t(" 条 · 共 ") + total + t(" 条") + "</span>" +
-            '<label style="display:inline-flex;align-items:center;gap:6px;">' + t("每页显示") +
-            '<input type="number" id="fbPageSize" min="1" max="100" value="' + fbSize + '" style="width:64px;background:var(--c-bg,#111827);color:var(--c-text,#e5e7eb);border:1px solid var(--c-border,#374151);border-radius:6px;padding:2px 6px;"></label>' +
+            "<span>" + t("当前显示第 ") + (total ? start + 1 : 0) + " - " + (start + slice.length) + t(" 条 · 共 ") + total + t(" 条 · 第 ") + fbPage + " / " + pages + t(" 页") + "</span>" +
+            '<button type="button" class="pager-btn" id="fbFirst" ' + (fbPage <= 1 ? "disabled" : "") + '>' + t("« 首页") + '</button>' +
             '<button type="button" class="pager-btn" id="fbPrev" ' + (fbPage <= 1 ? "disabled" : "") + '>' + t("‹ 上一页") + '</button>' +
-            "<span>" + t("第 " + fbPage + " / " + pages + " 页") + "</span>" +
+            fbNumsHtml +
             '<button type="button" class="pager-btn" id="fbNext" ' + (fbPage >= pages ? "disabled" : "") + '>' + t("下一页 ›") + '</button>' +
+            '<button type="button" class="pager-btn" id="fbLast" ' + (fbPage >= pages ? "disabled" : "") + '>' + t("末页 »") + '</button>' +
+            '<label style="display:inline-flex;align-items:center;gap:6px;">' + t("每页显示") +
+            '<input type="number" id="fbPageSize" min="1" max="' + Math.max(1, total) + '" value="' + fbSize + '" style="width:64px;background:var(--c-bg,#111827);color:var(--c-text,#e5e7eb);border:1px solid var(--c-border,#374151);border-radius:6px;padding:2px 6px;text-align:center;"></label>' +
+            (pages > 1 ? '<label style="display:inline-flex;align-items:center;gap:6px;">' + t("跳至") +
+              '<input type="number" id="fbJump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + fbPage + '" style="width:56px;background:var(--c-bg,#111827);color:var(--c-text,#e5e7eb);border:1px solid var(--c-border,#374151);border-radius:6px;padding:2px 6px;text-align:center;">' +
+              " / " + pages + t(" 页") + '</label>' : "") +
             "</div>";
           box.innerHTML = html;
           var sizeInput = document.getElementById("fbPageSize");
           sizeInput.addEventListener("change", function () {
             var v = parseInt(sizeInput.value, 10);
-            if (isNaN(v) || v < 1) v = 1;
-            if (v > 100) v = 100;
+            if (!isFinite(v)) v = 5;
+            if (v < 1) v = 1;
+            var mxSize = parseInt(sizeInput.getAttribute("max"), 10) || 100;
+            if (v > mxSize) v = mxSize;
             sizeInput.value = v;
             fbSize = v;
             fbPage = 1;
+            try { localStorage.setItem("fbtop_page_size", String(v)); } catch (err) {}
             fbRender();
           });
-          document.getElementById("fbPrev").addEventListener("click", function () {
-            if (fbPage > 1) { fbPage--; fbRender(); }
-          });
-          document.getElementById("fbNext").addEventListener("click", function () {
-            if (fbPage < Math.ceil(items.length / fbSize)) { fbPage++; fbRender(); }
+          var jumpInput = document.getElementById("fbJump");
+          if (jumpInput) {
+            jumpInput.addEventListener("change", function () {
+              var v = parseInt(jumpInput.value, 10);
+              if (!isFinite(v)) return;
+              var mx = parseInt(jumpInput.getAttribute("data-maxpages"), 10) || 1;
+              fbPage = Math.min(Math.max(1, v), mx);
+              fbRender();
+            });
+          }
+          var goPage = function (p) { fbPage = p; fbRender(); };
+          document.getElementById("fbFirst").addEventListener("click", function () { goPage(1); });
+          document.getElementById("fbPrev").addEventListener("click", function () { if (fbPage > 1) goPage(fbPage - 1); });
+          document.getElementById("fbNext").addEventListener("click", function () { if (fbPage < Math.ceil(items.length / fbSize)) goPage(fbPage + 1); });
+          document.getElementById("fbLast").addEventListener("click", function () { goPage(Math.max(1, Math.ceil(items.length / fbSize))); });
+          box.querySelectorAll("[data-fbnum]").forEach(function (b) {
+            b.addEventListener("click", function () { goPage(parseInt(b.getAttribute("data-fbnum"), 10)); });
           });
         }
+        fbSize = Math.max(1, parseInt(localStorage.getItem("fbtop_page_size"), 10) || 5);
         fbRender();
       })
       .catch(function () {

@@ -55,6 +55,9 @@ pub struct AppState {
     pub dyn_res: dynres::DynRegistry,
     /// R-20261122-004 P4：一次性 enrollment token 表（10 分钟、绑定 rid）
     pub enroll: dynres::EnrollStore,
+    /// 5.2.11：token 撤销黑名单（内存态 sha256(token)，重启清空；
+    /// /admin/revoke 写入，auth_guard 对用户 JWT 强制校验）
+    pub revocations: auth::Revocations,
 }
 
 /// 策略热加载轮询间隔（Windows 无 SIGHUP，统一用 mtime 轮询）。
@@ -220,6 +223,7 @@ async fn main() {
         agent_sessions: agent::SessionSeq::new(),
         dyn_res,
         enroll: dynres::EnrollStore::new(),
+        revocations: auth::Revocations::new(),
     });
 
     let app = Router::new()

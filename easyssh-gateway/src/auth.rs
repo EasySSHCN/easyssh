@@ -161,6 +161,76 @@ impl AuthState {
     }
 }
 
+// ---------------------------------------------------------------------
+// 5.2.11 Token 撤销黑名单（内存态）：sha256(token) -> expire_at（Unix 秒）
+// ---------------------------------------------------------------------
+
+/// 撤销条目最长保留期：90 天（expire_at = min(claims.exp, now+90d) 封顶）。
+pub const REVOKE_MAX_RETENTION_SECS: i64 = 90 * 24 * 3600;
+
+/// Token 撤销黑名单：内存 HashMap，触碰即清理过期条目。
+/// 网关重启后黑名单清空（无落盘）——长期 token 在重启后需重新撤销。
+#[derive(Default)]
+pub struct Revocations {
+    map: tokio::sync::RwLock<std::collections::HashMap<[u8; 32], i64>>,
+}
+
+impl Revocations {
+    pub fn new() -> Self {
+        Self {
+            map: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// 当前 Unix 秒（i64；撤销条目 expire_at 口径）。
+    pub fn now_unix_i64() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64
+    }
+
+    /// 插入撤销条目（先清理过期项），返回是否为新插入（重复撤销不计数）。
+    pub async fn revoke(&self, hash: [u8; 32], expire_at: i64) -> bool {
+        let now = Self::now_unix_i64();
+        let mut map = self.map.write().await;
+        map.retain(|_, exp| *exp > now);
+        map.insert(hash, expire_at).is_none()
+    }
+
+    /// 查询指纹是否在黑名单内（先清理过期项）。
+    pub async fn is_revoked(&self, hash: &[u8; 32]) -> bool {
+        let now = Self::now_unix_i64();
+        let mut map = self.map.write().await;
+        map.retain(|_, exp| *exp > now);
+        map.contains_key(hash)
+    }
+
+    /// 清理过期条目后的活跃条目数。
+    pub async fn active_count(&self) -> usize {
+        let now = Self::now_unix_i64();
+        let mut map = self.map.write().await;
+        map.retain(|_, exp| *exp > now);
+        map.len()
+    }
+
+    /// 清空黑名单，返回清理前的条目数。
+    pub async fn clear(&self) -> usize {
+        let mut map = self.map.write().await;
+        let n = map.len();
+        map.clear();
+        n
+    }
+}
+
+/// 计算呈现 token 的 sha256 指纹（撤销黑名单键；不落盘原始 token）。
+pub fn token_sha256(token: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    hasher.finalize().into()
+}
+
 #[derive(Debug)]
 pub enum AuthError {
     IssueFailed,
@@ -477,6 +547,25 @@ pub async fn auth_guard(
     };
     match state.auth.validate_token(token) {
         Ok(claims) => {
+            // 5.2.11 撤销黑名单：用户 JWT 命中 sha256(token) → 401
+            // （与无效 token 同错误形状；AgentToken 不经此层，不受影响）。
+            if state.revocations.is_revoked(&token_sha256(token)).await {
+                let ip = req
+                    .extensions()
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|c| c.0.ip().to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+                let mut ev = crate::audit::AuditEvent::new(
+                    &claims.sub,
+                    Some(crate::policy::canonical_role(&claims.roles).as_str()),
+                    "token_revoked",
+                    "-",
+                    ip,
+                );
+                ev.error = Some("revoked token rejected".to_string());
+                state.audit.record(ev);
+                return (StatusCode::UNAUTHORIZED, "token 无效或已过期").into_response();
+            }
             req.extensions_mut().insert(claims);
             next.run(req).await
         }

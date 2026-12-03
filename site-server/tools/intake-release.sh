@@ -77,7 +77,8 @@ cp -f "$EXE"  "$SITE/site/downloads/EasySSH-$VER.exe"
 #   * 落位前先快照现行网关二进制到 backup/（保留最近 5 份），配合 rollback-release.sh gateway <ver> 单件回退。
 GW=/opt/dsh/workspace/easyssh-gateway
 GKIT=""
-for d in "$IN"/easyssh-gateway-*; do [ -d "$d" ] && GKIT="$d" && break; done
+for d in "$IN"/[Ee]asyssh-gateway-*; do [ -d "$d" ] && GKIT="$d" && break; done
+# R-20261203：[Ee] 双写兼容——R-20261128-004 目录品牌化后交付目录为 EasySSH-gateway-<ver>（大写），套件内二进制仍为小写 crate 名
 if [ -z "$GKIT" ] && [ -f "$IN/EasySSH-$VER-gateway-deploy.zip" ]; then
   GKIT="$IN/.gw-kit"; rm -rf "$GKIT"; mkdir -p "$GKIT"
   unzip -q -o "$IN/EasySSH-$VER-gateway-deploy.zip" -d "$GKIT"

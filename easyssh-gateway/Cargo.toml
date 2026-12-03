@@ -1,6 +1,6 @@
 [package]
 name = "easyssh-gateway"
-version = "5.2.3"
+version = "5.2.11"
 edition = "2021"
 description = "EasySSH 云网关：8443 回环 TLS 隧道 + 预认证 JWT + OTP + 审计 + 策略矩阵"
 license = "Apache-2.0"
@@ -42,6 +42,9 @@ sha1 = "0.10"
 reqwest = { version = "0.12.12", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
 # JWT 段 base64url 解码（与 jsonwebtoken 9 同源 base64 0.22）
 base64 = "0.22"
+
+# 5.2.11 token 撤销黑名单：sha256(token) 指纹（RustCrypto sha2）
+sha2 = "0.10"
 
 [dev-dependencies]
 # 端到端测试：运行时生成自签证书 + WS 客户端（回环 wss 全链路）

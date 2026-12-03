@@ -67,6 +67,9 @@ function dl_whitelist() {
   foreach ((array)@glob(DL_DOWNLOADS . '/EasySSH-*.exe') as $f) { $out[basename($f)] = true; }
   foreach ((array)@glob(DL_DOWNLOADS . '/EasySSH-*.zip') as $f) { $out[basename($f)] = true; }
   foreach ((array)@glob(DL_DOWNLOADS . '/EasySSH-*-source.zip') as $f) { $out[basename($f)] = true; }
+  /* GW-AGENTDL-20261203：目标机 Agent 安装包（gw-admin.html「Agent 下载与安装」入口） */
+  foreach ((array)@glob(DL_DOWNLOADS . '/easyssh-agent-*.tar.gz') as $f) { $out[basename($f)] = true; }
+  foreach ((array)@glob(DL_DOWNLOADS . '/easyssh-agent-*.zip') as $f) { $out[basename($f)] = true; }
   foreach ((array)@glob(DL_DOWNLOADS . '/SHA256SUMS') as $f) { $out[basename($f)] = true; }
   return $out;
 }

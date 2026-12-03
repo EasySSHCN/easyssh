@@ -1,6 +1,6 @@
 [package]
 name = "easyssh"
-version = "5.2.10"
+version = "5.3.0"
 description = "EasySSH - Portable SSH terminal"
 edition = "2021"
 
@@ -33,7 +33,6 @@ uuid = { version = "1", features = ["v4"] }
 easyssh-core = { path = "../crates/easyssh-core" }
 tauri-plugin-dialog = "2"
 # v4.3.1：凭据加密存储——密钥派生自机器指纹，密文落 config.json
-tauri-plugin-single-instance = "2"
 ureq = "2"
 rand = "0.8"
 ctr = "0.9"
@@ -64,3 +63,11 @@ codegen-units = 1
 strip = true
 # v4.3.0 起：panic 策略保持默认 unwind（Rust panic 保留栈回溯），abort 已移除
 # panic = "abort"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri-plugin-single-instance = "2"
+
+# android(mobile) 适配: lib 目标供 tauri mobile 打包 cdylib; 桌面 bin/行为不变
+[lib]
+name = "easyssh_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]

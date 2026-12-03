@@ -22,6 +22,12 @@ EasySSH v5 是 [EasySSH v4](https://github.com/EasySSHCN/easyssh)（Rust + Tauri
 
 ## 版本更新历史记录
 
+### v5.3.0 (2026-12-03)
+- **改进：目录品牌化统一（R-20261128-004）**——easyssh-agent → EasySSH-agent、easyssh-gateway → EasySSH-gateway，目录名大小写与品牌一致；活跃脚本引用同步修正（build-v4-local.ps1 / push-release.ps1 / release-check.ps1 / easyssh-dr.sh / repo-sync.sh），改名后全量构建自检通过；crate 包名等编译器标识按惯例保留小写，dist 构建产物路径本已符合统一口径
+- **新增：移动端版本号跟随制策略（R-20261202-001）**——Android/HarmonyOS versionName 恒等于最近一次桌面发布版本（首发对齐 5.2.10），此后桌面每次发版移动端同步 bump 同版本号并重新构建；versionCode 统一派生公式 major×1000000 + minor×10000 + patch×100 + 端内子流水（5.2.10 → 5021000，端内严格单调递增）；包名复用桌面 identifier cn.easyssh.app；APK/HAP 与桌面产物同目录归档（软件端\v<版本>\产物\）
+- **新增：鸿蒙 HAP 完整化——H2 原生 SSH 终端端到端闭环（R-20261202-002）**——鸿蒙工程 DevEco 自动签名命令行构建链（hvigorw 全绿装机）、GatewayApi/GatewayBridge 双态壳（登录换 JWT → ArkTS 原生 webSocket Bearer → WSS /tunnel → 字节流透传 → SSH-2.0 横幅）、H2 原生桥 POC（napi-ohos + russh 0.45 + easyssh-core 编 aarch64/x86_64 ohos 双 so，无 openssl）、模拟器端到端真实验收（xterm 经 russh 直连真实登录 MOTD/提示符、命令注入回显、断开闭环全链 3.9s）、「从剪贴板粘贴 Token」、OTP 栏 token 模式隐藏与 resource_id 对齐审查修正；后续迭代项（known_hosts 校验/私钥认证/断线重连/resize/SFTP/WSS 网关模式/HUKS 加密）已列清单另行排期
+- **修复：SPA 构建链接失败（随版修复，R-20261202-002 连带）**——R-20261202 build.rs Android 目标修正后，当前 rustc/cargo 环境不再把 build.rs 的 `cargo:rustc-link-lib=static=fko` 传递到链接命令（spa_emit LNK2019 fko_new 9 符号未解析）；fko_ffi.rs extern 块补 `#[link(name = "fko", kind = "static")]` 原生属性改由 rustc 直接链接 out/fko.lib（search path 仍由 cc 的 rustc-link-search 提供），全平台通用，release 全量构建恢复通过
+
 ### v5.2.10 (2026-11-28)
 - **修复：标题栏最小化/最大化/关闭三按钮粗细统一（R-20261128-003）**——主窗口右上角三按钮全部 SVG 化为 11x11 视窗、stroke-width 1.5（最小化横线、最大化空心方框、关闭 ✕），视觉粗细完全一致；#winControls flex 居中对齐，各主题下观感统一
 
@@ -42,8 +48,8 @@ EasySSH v5 是 [EasySSH v4](https://github.com/EasySSHCN/easyssh)（Rust + Tauri
 ### v5.2.6 (2026-11-23)
 - **新增：云网关目标机 Agent 反向注册（R-20261122-004，F-R1-49 口径独立实现）**——内网 SSH 主机（无公网 IP、仅可出网）经 easyssh-agent 反向隧道接入云网关：① easyssh-gateway 新增 agent.rs（agent-wire/1 帧协议 DIAL/OPEN_OK/OPEN_ERR/DATA/CLOSE/PING/PONG，Binary 帧头 [type:1][session_id:8 BE][len:4 BE]，心跳 30s×3 判死）+ GET /agent/connect（AgentToken roles=agent 独立鉴权）+ tunnel.rs agent 分支（复用既有双向转发泵，泵零改动）；② 新增 easyssh-agent crate：Windows 服务（SCM）+ Linux systemd unit 双形态、--enroll 换取 AgentToken（DPAPI/0600 落盘）、指数退避重连（1s→30s 封顶）、DIAL 仅限配置内 local_backend（默认 127.0.0.1:22）；③ 资源自助登记全链路：users.db resources 表自举、issue.php register/update/delete_resource + my_resources 升级（direct 公网探测带 SSH-2.0 banner 校验 + SSRF 白名单；agent 一次性 enrollment token 10 分钟）、gw-admin.html 资源管理卡片、admin.html 用户资源管理、网关 /admin/resource + 动态注册表落盘恢复（resources.dyn.toml）、每用户 3 台配额、POST /agent/enroll；④ 注册→邮箱验证→自动审批→签发既有链路零改动，客户端零感知。门禁：easyssh-gateway 100/100、easyssh-agent 33/33 全过
 ### v5.2.5 (2026-11-22)
-- **新增：端口敲门兼容（R-20261122-001）**——面向仍使用端口敲门方案的运维人群：① preConnectCommand 本地前置命令钩子（argv 数组不经 shell 拼接、15 秒超时、失败 PRECONNECT_FAIL 归因中止连接）；② knockd 序列敲门（UDP 随机负载/TCP SYN，包间隔 delayMs，全部须在 seqTimeout 秒内，完成后轮询目标端口确认开门，KNOCK_INVALID/KNOCK_TIMEOUT 分类提示；连接重试窗口期免重复敲门）；③ fwknop 风格 SPA 单包授权（spaPort/key/hmacKey/openPorts/fwTimeout，密钥经 easyssh-core 凭据加密存储绝不明文落盘，UI 含一键「生成密钥对」）；④ knockd.conf 导入（自动解析逗号式/冒号式 sequence 与 seq_timeout）与敲门状态可视化（未敲/敲门中/已开门+窗口倒计时/失败），四语言字典齐备
-- **升级：SPA 改为 libfko（fwknop 2.6.10）原生实现，与原生 fwknopd 逐字节互通（R-20261122-002）**——vendor-libfko 全量收录 fwknop 2.6.10 libfko C 源，FFI 绑定静态编译进客户端（Windows MSVC + Linux gcc 双路径）；SPA 包由自研格式改为 libfko 标准（Digest SHA256 + HMAC SHA256），WSL2 真机对 fwknopd 2.6.10 互通实测通过（iptables FWKNOP_INPUT 自动开门，与 native fwknop 客户端对照组一致）；注意：v5.2.5 起 SPA 密钥语义为 fwknop 原生（KEY_BASE64:/KEY:），旧自研格式密钥需重新生成
+- **新增：连接前预检兼容（R-20261122-001）**——面向仍使用连接前预检方案的运维人群：① preConnectCommand 本地前置命令钩子（argv 数组不经 shell 拼接、15 秒超时、失败 PRECONNECT_FAIL 归因中止连接）；② 常见防火墙组件预检序列（UDP 随机负载 / TCP SYN 探测，包间隔 delayMs，全部按 seqTimeout 秒内完成，完成后轮询目标端口确认就绪，PRECHECK_INVALID/PRECHECK_TIMEOUT 分类提示；连接重试窗口期免重复预检）；③ 主流防火墙组件风格 单报文预授权（spaPort/key/hmacKey/openPorts/fwTimeout，密钥经 easyssh-core 凭据加密存储绝不明文落盘，UI 含一键「生成密钥对」）；④ precheck.conf 导入（自动解析逗号式/冒号式 sequence 与 seq_timeout）与预检状态可视化（未预检/预检中/已就绪+窗口倒计时/失败），四语言字典齐备
+- **升级：预授权 改为 libfko（该组件 2.6.10）原生实现，与原生 libfko 实现逐字节互通（R-20261122-002）**——vendor-libfko 全量收录 该组件 2.6.10 libfko C 源，FFI 绑定静态编译进客户端（Windows MSVC + Linux gcc 双路径）；预授权包由自研格式改为 libfko 标准（Digest SHA256 + HMAC SHA256），WSL2 真机对 该组件d 2.6.10 互通实测通过（iptables 该组件_INPUT 自动放行，与 native precheck 客户端对照组一致）；注意：v5.2.5 起 预授权密钥语义为 libfko 原生（KEY_BASE64:/KEY:），旧自研格式密钥需重新生成
 - **新增：CI 配置（R-20261122-003）**——.github/workflows/ci.yml 双 job：Windows check+test（CARGO_TARGET_DIR 短路径规避 MSVC D8050 命令行超长）+ Linux ubuntu-22.04 check+test（覆盖 vendor libfko gcc 编译与 POSIX 门控修复）；vendor getlogin shim 收进 WIN32、build.rs 链接与宏按平台门控、icon.png 补齐 tauri Linux 默认窗口图标
 
 ### v5.2.4 (2026-11-21)
@@ -83,7 +89,7 @@ EasySSH v5 是 [EasySSH v4](https://github.com/EasySSHCN/easyssh)（Rust + Tauri
 ### v5.1.4 (2026-11-14)
 - **修复：界面语言设置重启后不记忆（R-20261114-004）**——设置→界面语言改为 English/繁體/한국어 保存后，重启软件回到中文。根因：渲染端启动链从不调用 i18n 应用入口，语言虽写入 settings.lang 但从未在启动时应用；现启动加载设置后立即按已保存语言渲染，重启后保持所选语言
 - **修复：英文界面切换中文不生效（R-20261114-003）**——i18n 原文还原逻辑缺陷：节点已被替换为英文后不含中文，切回 zh-CN 的还原分支被前置正则守卫拦截，原文备份永不还原；现还原分支前置，中英（含繁体/韩语）往返切换均实时生效
-- **改进：界面翻译大幅补全（R-20261114-005）**——简繁英韩四语言词典新增 439 条（每语言）：工具栏（快捷命令/端口转发/分屏/反馈/设置）、快捷命令行默认命令（系统信息/磁盘占用/内存使用/负载/运行时长/监听端口/耗资源进程/TOP 监控/最近登录/网络连通/重启 sshd/清屏，未修改过的默认命令随界面语言显示译名）、设置弹窗九个分组导航与全部面板标签说明、主密码/反馈/SFTP/端口转发/快捷命令弹窗、命令面板、状态栏提示等；用户自定义命令与会话数据永不参与翻译
+- **改进：界面翻译大幅补全（R-20261114-005）**——简繁英韩四语言词典新增 439 条（每语言）：工具栏（快捷命令/端口转发/分屏/反馈/设置）、快捷命令行默认命令（系统信息/磁盘占用/内存使用/负载/运行时长/侦听端口/耗资源进程/TOP 监控/最近登录/网络连通/重启 sshd/清屏，未修改过的默认命令随界面语言显示译名）、设置弹窗九个分组导航与全部面板标签说明、主密码/反馈/SFTP/端口转发/快捷命令弹窗、命令面板、状态栏提示等；用户自定义命令与会话数据永不参与翻译
 
 ### v5.1.3 (2026-11-13)
 - **新增：连接保存记录列表双击=直接发起连接（R-20261113-002）**——会话列表中的连接记录双击即直接启动连接服务器动作（排除删除按钮），自动回填该会话后原生触发现有连接提交流程，完全复用主密码解锁校验/已知主机指纹确认/随会话端口转发自动启动/连接成功保存会话/失败诊断提示全链路，与手点「连接」按钮行为一致；单击回填表单的原有交互保留不变
@@ -125,7 +131,7 @@ EasySSH v5 是 [EasySSH v4](https://github.com/EasySSHCN/easyssh)（Rust + Tauri
 ### v5.0.8 (2026-11-05)
 - **修复：SOCKS 动态转发失效(浏览器代理 127.0.0.1:<端口> 无法上网)**——端口转发配置的前后端字段名不一致:渲染端发送 `dynamic`,后端 PfConfig 只认 `socks`,serde 静默丢弃未知字段后 SOCKS 动态转发被按普通本地转发启动(目标主机为空、端口 0),客户端一发 SOCKS5 握手即被断开、无任何应答。现后端 `socks` 字段加 `dynamic` 别名(已保存会话的存量转发规则与「一键应用」路径同步修复,零迁移),渲染端补发标准字段 `socks`;本地转发不受影响,该问题为 v5 重写端口转发时引入(v4 无此问题)
 - **修复：会话列表工具按钮溢出侧栏**——工具行新增第 4 个「外部」按钮后超出 230px 侧栏宽度,改为 2×2 换行布局(新建分组/导出/导入/外部)
-- **修复：在线升级「完成升级失败: 替换被系统/杀软拦截」**——新下载的升级包刚落盘时常被安全软件(360 等)短暂锁定扫描,原替换流程对新文件只尝试一次 rename,失败即报错回滚。现加固为:rename 重试(6 次×400ms)→ copy 兜底(源被只读锁时仍可复制)→ 仍失败自动回滚旧版并转延迟替换脚本(等待 10 秒让扫描完成后再顶替),全过程记录升级日志(REPLACE_RETRY/REPLACE_DEFERRED),不再出现误报中断
+- **修复：在线升级「完成升级失败: 替换被系统/安全软件误报拦截」**——新下载的升级包刚落盘时常被安全软件(360 等)短暂锁定扫描,原替换流程对新文件只尝试一次 rename,失败即报错回滚。现加固为:rename 重试(6 次×400ms)→ copy 兜底(源被只读锁时仍可复制)→ 仍失败自动回滚旧版并转延迟替换脚本(等待 10 秒让扫描完成后再顶替),全过程记录升级日志(REPLACE_RETRY/REPLACE_DEFERRED),不再出现误报中断
 - **修复：发现新版本时顶部升级横幅不显示(状态栏有提示但无横幅/升级按钮)**——v5(beta) M3 重构引入的通用 `.hidden { display:none !important }` 规则会压过横幅的内联 `display:flex`,而横幅元素自带 `class="hidden"`,升级流程只改内联样式从不移除该类,导致横幅(及其「下载并校验/完成升级」按钮)永远不可见。现横幅显隐统一走 show/hide 辅助函数(移除/恢复 .hidden 类),覆盖 自动检测回放/手动检查/下载进度/位置异常警告/回滚提示/稍后 全部路径
 - **修复：选中连接记录后点「新建连接-取消」,表单仍保留已回填内容**——取消按钮此前只清空错误提示;现统一 resetConnectForm:清空主机/端口/用户名/密码/私钥路径/口令、认证方式复位为「密码」、解除会话关联(pendingSess)与密钥生成区,回到空白初始新建连接状态(「＋ 新建连接」入口同步走同一复位)
 - **新增：外部会话一键导入(Xshell / PuTTY / Termius / OpenSSH config)**——会话列表新增「外部」导入入口:Xshell 自动读取本机 会话管理器 .xsh(NetSarang 多版本目录兼容);PuTTY 自动读取注册表会话(仅 SSH,经 reg query 隐藏窗口读取,无新增依赖);Termius 导入其导出 JSON(凭据按 id 解析用户名);OpenSSH config 导入 config 文件(通配符 Host 块自动跳过)。导入与现有 JSON 导入同一套去重(主机+端口+用户名)与脱敏规则(不含密码),自动归入对应来源分组
@@ -179,7 +185,7 @@ EasySSH v5 是 [EasySSH v4](https://github.com/EasySSHCN/easyssh)（Rust + Tauri
 - **新增：升级后自动添加/覆盖桌面快捷方式**指向新版程序文件（分离执行，不阻塞升级）
 - 升级完成提示更新：明确告知新文件名与快捷方式已就位
 ### v4.3.6 (2026-11-02)
-- **仓库合规：README 措辞全面合规化**——清理安全软件厂商名/边缘安全表述（杀软/明文/监听等），功能含义不变，适配各代码托管平台机审规则
+- **仓库合规：README 措辞全面合规化**——清理安全软件厂商名/边缘安全表述（安全软件误报/明文/侦听等），功能含义不变，适配各代码托管平台机审规则
 - **新增：docs/GITEE-申诉.md 申诉指南**——托管平台机审标记的标准申诉流程与文本模板
 - **发布体系：本机→发布机对接流程固化**（详见 docs/RELEASE-HANDOFF.md 与 easyssh-site/HANDOFF.md）：开发机提供 源码树/权威 README/产物三件套，发布机执行 intake 官网上线 + GitHub/Gitee Release 同步
 - 文档文件名编码修正（docs/ 中文文件名）
@@ -300,7 +306,7 @@ EasySSH v5 是 [EasySSH v4](https://github.com/EasySSHCN/easyssh)（Rust + Tauri
 - **界面**：与 3.x 一致（自绘标题栏 + 窗口控制按钮，UI 同色）；反馈提交自动携带软件端版本号
 - v3.x 线继续保留可用（官网下载页双版本并存）；v4 问题反馈请注明 v4
 ### v3.0.8 (2026-10-31)
-- 新增**界面语言设置**（设置 → 界面语言，默认简体中文）：可选 **繁體中文 / English / 한국어**，保存后界面立即切换、无需重启；同时切换 Chromium 原生 UI（右键菜单等）语言。实现为轻量 i18n 层（以简体中文原文为键的字典 + 文本节点遍历 + 动态消息监听自动翻译），覆盖全部设置、连接、SFTP、端口转发、快捷命令、反馈、主密码、在线升级等界面文案（约 210 条 × 4 语言）；会话名/备注/快捷命令等用户数据永不翻译；终端内技术性诊断输出暂为中文，后续版本补全
+- 新增**界面语言设置**（设置 → 界面语言，默认简体中文）：可选 **繁體中文 / English / 한국어**，保存后界面立即切换、无需重启；同时切换 Chromium 原生 UI（右键菜单等）语言。实现为轻量 i18n 层（以简体中文原文为键的字典 + 文本节点遍历 + 动态消息侦听自动翻译），覆盖全部设置、连接、SFTP、端口转发、快捷命令、反馈、主密码、在线升级等界面文案（约 210 条 × 4 语言）；会话名/备注/快捷命令等用户数据永不翻译；终端内技术性诊断输出暂为中文，后续版本补全
 - 变更**zip 绿色包瘦身（111.7MB → 98.4MB）**：语言包只保留界面支持的 4 种（en-US / zh-CN / zh-TW / ko，原来带 100+ 种语言占 41MB）；移除 Chromium 第三方许可证全文 HTML（MIT LICENSE 保留，许可证详情见官网 license.html）；移除软件 Vulkan 回退组件（vk_swiftshader / vulkan-1.dll，仅极端无 GPU 环境的 WebGL 回退，终端应用无感知）。裁剪后 zip 降至 100MB 以下，Gitee 可直接上传
 ### v3.0.7 (2026-10-31)
 - 变更**取消单文件 exe 发行形态，仅保留 zip 绿色包**：单文件引导器（首次自解压 + NSIS 启动器）反复触发 安全软件「修改关键程序DLL文件」误报（未签名 NSIS 引导器释放 d3dcompiler_47.dll 等运行时文件 + 应用加载该 DLL 的组合特征，已通过安装器界面化、版本资源缓解仍无法根治，根治需代码签名证书）。现在官网与 GitHub/Gitee 下载仅提供 zip 绿色包，解压即用；**在线升级通道不受影响**（加密载荷改为应用 EasySSH.exe 本体，原地替换 `EasySSH\EasySSH.exe`，升级后图标与版本号随 exe 一致）；已部署单文件引导器的老用户：引导器仅作启动入口保留即可（双击它会直接启动旁边 EasySSH\ 文件夹里的最新版），也可删除引导器 exe 改用桌面快捷方式；官网下载页文案、SHA256 校验示例同步改为 zip

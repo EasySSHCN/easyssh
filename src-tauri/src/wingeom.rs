@@ -88,7 +88,12 @@ pub fn apply_on_startup(window: &tauri::WebviewWindow) {
         }
 
         if g.maximized {
-            let _ = window.maximize();
+            // R-20261202：maximize() 为桌面专属 API（mobile target 无此方法）；
+            // 移动端无窗口最大化概念，g.maximized 仅来自桌面保存的几何，恒不触发。
+            #[cfg(desktop)]
+            {
+                let _ = window.maximize();
+            }
         }
     }
 }

@@ -669,7 +669,9 @@ switch ($action) {
   }
 
   /* ---------- 我的签发记录（对齐 EasyRDP GW-TOKENLIST-20261122：最近 50 条，
-     含 token 源文 / 资源 / 网关 / 签发时间 / 剩余秒数，供前端脱敏列表+分页+倒数） ---------- */
+     含 token 源文 / 资源 / 网关 / 签发时间 / 剩余秒数，供前端脱敏列表+分页+倒数。
+     GW-TOKMGR-20261203：增加 k（ts 主键，供停止/删除回传定位）与 stopped 标记——
+     已停止的记录保留在列表中展示「已停止」，但 token 源文已在停止时抹除（不可再复制）。 ---------- */
   case 'my_issues': {
     $email = gw_require_session();
     $users = gw_users_load();
@@ -682,12 +684,15 @@ switch ($action) {
       $e = $logs[$i];
       if (!is_array($e) || (string)($e['email'] ?? '') !== $email || (string)($e['action'] ?? '') !== 'issue') continue;
       $d = json_decode((string)($e['detail'] ?? ''), true);
-      if (!is_array($d) || empty($d['token'])) continue;
+      if (!is_array($d)) continue;
+      $stopped = !empty($d['stopped']);
+      if (empty($d['token']) && !$stopped) continue; // GW-TOKMGR：已停止记录即使 token 已抹除也保留展示
       $ts = (int)($e['ts'] ?? 0);
       $expIn = (int)($d['expires_in'] ?? GW_TOKEN_TTL_SEC);
       $expAt = $ts + $expIn * 1000;
       $gw = is_array($d['gateway'] ?? null) ? $d['gateway'] : [];
       $list[] = [
+        'k' => $ts, // GW-TOKMGR：前端停止/删除回传键（= 签发时间毫秒）
         'ts' => $ts,
         'resource_id' => (string)($d['resource_id'] ?? '-'),
         'gateway' => [
@@ -697,14 +702,97 @@ switch ($action) {
         'expires_in' => $expIn,
         'expire_at' => $expAt,
         'expired' => (fb_now_ms() > $expAt),
+        'stopped' => $stopped, // GW-TOKMGR
         /* GW-TOKTICK：剩余秒数实时计算，供前端每秒倒数 */
         'remaining' => max(0, (int)ceil(($expAt - fb_now_ms()) / 1000)),
-        'token' => (string)$d['token'],
+        'token' => $stopped ? '' : (string)$d['token'],
       ];
     }
     fb_json_out(['ok' => true, 'issues' => $list]);
   }
 
+  /* ---------- GW-TOKMGR-20261203：批量/单条停止已签发 token ----------
+   * 入参 { keys:[ts毫秒,...] }（回传自 my_issues 的 k 字段，仅限本人记录）。
+   * 语义：1) 服务端将该 issue 记录置 stopped=1 并抹除 token 源文（此后不可再复制）；
+   *       2) 尽力而为回环调网关 revoke_path（/admin/revoke）按 token 源文即时吊销——
+   *          网关未升级/不可达时不阻断流程，gateway_revoked=false 并在 message 说明；
+   *       3) 已停止/不存在的键跳过（already / 不计入 stopped）。
+   * 出参 { ok, stopped, already, gateway_revoked, message } */
+  case 'stop_issues': {
+    $email = gw_require_session();
+    $users = gw_users_load();
+    if (!gw_is_verified($users, $email)) fb_fail('请先完成邮箱验证后再使用云网关服务', 403);
+    $keys = isset($in['keys']) && is_array($in['keys']) ? $in['keys'] : [];
+    $keys = array_values(array_unique(array_filter(array_map('intval', $keys), function ($v) { return $v > 0; })));
+    if (!$keys) fb_fail('keys 非法（需为 my_issues 返回的 k 数组）');
+    if (count($keys) > 50) fb_fail('单次最多操作 50 条');
+    $logs = fb_json_file_load(GW_USERLOG_FILE);
+    if (!is_array($logs)) $logs = [];
+    $keySet = array_fill_keys($keys, true);
+    $stopped = 0; $already = 0; $revTokens = [];
+    $nowMs = fb_now_ms();
+    foreach ($logs as $i => $e) {
+      if (!is_array($e) || (string)($e['email'] ?? '') !== $email || (string)($e['action'] ?? '') !== 'issue') continue;
+      $ts = (int)($e['ts'] ?? 0);
+      if (!isset($keySet[$ts])) continue;
+      $d = json_decode((string)($e['detail'] ?? ''), true);
+      if (!is_array($d)) continue;
+      if (!empty($d['stopped'])) { $already++; continue; } // 已停止 → 跳过
+      $tok = (string)($d['token'] ?? '');
+      if ($tok === '') { $already++; continue; } // 异常记录（无 token 源文）→ 跳过
+      $revTokens[] = $tok;
+      $d['token'] = '';            // 抹除 token 源文：停止后不可再复制/再使用记录
+      $d['stopped'] = 1;
+      $d['stopped_at'] = $nowMs;
+      $logs[$i]['detail'] = json_encode($d, JSON_UNESCAPED_UNICODE);
+      $stopped++;
+    }
+    if ($stopped > 0 && !fb_json_file_save(GW_USERLOG_FILE, $logs)) fb_fail('服务器存储写入失败', 500);
+    // 尽力而为网关即时吊销（keys.php revoke_path；网关 5.2.11+ 支持 /admin/revoke）
+    $gwRevoked = null;
+    if ($revTokens) {
+      try {
+        $k = gw_keys();
+        $rpath = (string)($k['revoke_path'] ?? '/admin/revoke');
+        list($rok, $rdata) = gw_call($rpath, ['action' => 'revoke', 'tokens' => $revTokens]);
+        $gwRevoked = (bool)$rok;
+      } catch (Throwable $ex) { $gwRevoked = false; }
+    }
+    gw_userlog($email, 'stop_issues', '停止 token ' . $stopped . ' 条（网关吊销 ' .
+      ($gwRevoked === true ? '已生效' : ($gwRevoked === false ? '未生效：网关未升级或不可达，将在剩余有效期内自然失效' : '未尝试')) . '）');
+    gw_audit_record($email, 'tokens_stopped', (string)$stopped);
+    $msg = $gwRevoked === true
+      ? '已停止 ' . $stopped . ' 条 token（网关已即时吊销）'
+      : '已停止 ' . $stopped . ' 条 token' . ($gwRevoked === false ? '（网关侧未即时吊销：网关未升级到支持吊销的版本或暂不可达，token 将在剩余有效期内自然失效）' : '');
+    fb_json_out(['ok' => true, 'stopped' => $stopped, 'already' => $already, 'gateway_revoked' => $gwRevoked, 'message' => $msg]);
+  }
+
+  /* ---------- GW-TOKMGR-20261203：批量/单条删除已签发 token 记录 ----------
+   * 入参 { keys:[ts毫秒,...] }。仅删除本人 issue 留痕记录（不影响已签发 JWT 在网关侧的
+   * 自然有效期——删除仅清理列表展示与留痕）。出参 { ok, deleted } */
+  case 'delete_issues': {
+    $email = gw_require_session();
+    $users = gw_users_load();
+    if (!gw_is_verified($users, $email)) fb_fail('请先完成邮箱验证后再使用云网关服务', 403);
+    $keys = isset($in['keys']) && is_array($in['keys']) ? $in['keys'] : [];
+    $keys = array_values(array_unique(array_filter(array_map('intval', $keys), function ($v) { return $v > 0; })));
+    if (!$keys) fb_fail('keys 非法（需为 my_issues 返回的 k 数组）');
+    if (count($keys) > 50) fb_fail('单次最多操作 50 条');
+    $logs = fb_json_file_load(GW_USERLOG_FILE);
+    if (!is_array($logs)) $logs = [];
+    $keySet = array_fill_keys($keys, true);
+    $kept = []; $deleted = 0;
+    foreach ($logs as $e) {
+      if (is_array($e) && (string)($e['email'] ?? '') === $email && (string)($e['action'] ?? '') === 'issue'
+          && isset($keySet[(int)($e['ts'] ?? 0)])) { $deleted++; continue; }
+      $kept[] = $e;
+    }
+    if ($deleted > 0 && !fb_json_file_save(GW_USERLOG_FILE, $kept)) fb_fail('服务器存储写入失败', 500);
+    gw_userlog($email, 'delete_issues', '删除签发记录 ' . $deleted . ' 条');
+    gw_audit_record($email, 'issues_deleted', (string)$deleted);
+    fb_json_out(['ok' => true, 'deleted' => $deleted, 'message' => '已删除 ' . $deleted . ' 条记录']);
+  }
+
   default:
-    fb_fail('action 非法，仅支持 register / login / my_resources / issue / revoke / logout / delete_account / verify_status / verify_send / verify_code / my_issues / register_resource / update_resource / delete_resource');
+    fb_fail('action 非法，仅支持 register / login / my_resources / issue / revoke / logout / delete_account / verify_status / verify_send / verify_code / my_issues / register_resource / update_resource / delete_resource / stop_issues / delete_issues');
 }

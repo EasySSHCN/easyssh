@@ -652,8 +652,12 @@
 
   <!-- 页脚（v2.6.0）：版权声明 + 官网版本号。后台管理页不参与官网访客统计：本页页脚无任何打点信标,
        服务端 api/visit/track.php 的 $excluded 排除名单亦拦截 admin.html。 -->
-  <footer style="margin-top:32px;padding:16px 12px;text-align:center;color:var(--text-dim);font-size:13px;border-top:1px solid var(--border);">
-    <span>© 2026 EasySSH Contributors · 以 <a href="https://easyssh.cn/license.html" target="_blank" rel="noopener">MIT</a> 协议开源 · 内部后台管理页 · <span id="admin-site-ver"></span></span>
+  <footer style="margin-top:32px;padding:14px 12px 8px;text-align:center;color:var(--text-dim);font-size:13px;border-top:1px solid var(--border);">
+  <div style="padding-top:12px;text-align:center;color:var(--text-dim);font-size:13px;" class="friend-links">友情链接：<a href="https://easyrdp.cn/" target="_blank" rel="noopener">EasyRDP官网</a> · <a href="https://xdownload.cn/" target="_blank" rel="noopener">XDownload官网</a></div>
+  <div style="border-top:1px solid var(--border);margin-top:12px;display:flex;justify-content:center;align-items:center;padding:14px 0 4px;">
+    <span>© 2026 EasySSH Contributors · 以 <a href="https://easyssh.cn/license.html" target="_blank" rel="noopener">MIT</a> 协议开源<span id="admin-site-ver"></span> · 内部后台管理页</span>
+    <a class="lang-switch" href="en/index.html" style="margin-left:16px;color:var(--text-dim);text-decoration:none;">🌐 English</a>
+  </div>
   </footer>
 
     <!-- 网关申请：用户操作日志弹层（分页） -->
@@ -896,7 +900,7 @@
       return '<span title="' + esc(ev) + '">' + esc(zh) + "</span>";
     }
     /* GW-AUDPAGE-20261122：网关审计表格完整分页（客户端分页；每页条数下拉 10/20/50，默认 10，localStorage 记忆 gw_audit_page_size） */
-    var gaPager = { page: 1, size: Math.max(10, [10, 20, 50].indexOf(parseInt(localStorage.getItem("gw_audit_page_size"), 10)) >= 0 ? parseInt(localStorage.getItem("gw_audit_page_size"), 10) : 10) };
+    var gaPager = { page: 1, size: Math.max(1, Math.min(500, parseInt(localStorage.getItem("gw_audit_page_size"), 10) || 10)) };
     function gaPagerHtml(page, pages, total) {
       var nums = [], seen = {};
       [1, pages, page - 1, page, page + 1].forEach(function (n) {
@@ -908,11 +912,10 @@
         if (idx > 0 && n - nums[idx - 1] > 1) btns += '<span class="pg-gap">…</span>';
         btns += '<button type="button" class="pg-btn' + (n === page ? " on" : "") + '" data-gapage="' + n + '">' + n + "</button>";
       });
-      var sizeOpts = [10, 20, 50].map(function (s) {
-        return '<option value="' + s + '"' + (s === gaPager.size ? " selected" : "") + ">" + s + "</option>";
-      }).join("");
+      var gFrom = total === 0 ? 0 : (page - 1) * gaPager.size + 1;
+      var gTo = Math.min(total, page * gaPager.size);
       return '<div class="tok-pager">' +
-        '<span class="pg-info">共 ' + total + " 条 · 第 " + page + "/" + pages + " 页</span>" +
+        '<span class="pg-info">当前显示第 ' + gFrom + ' - ' + gTo + ' 条 · 共 ' + total + " 条 · 第 " + page + "/" + pages + " 页</span>" +
         '<span class="pg-btns">' +
           '<button type="button" class="pg-btn" data-gapage="1"' + (page <= 1 ? " disabled" : "") + '>« 首页</button>' +
           '<button type="button" class="pg-btn" data-gapage="' + (page - 1) + '"' + (page <= 1 ? " disabled" : "") + ">‹ 上一页</button>" +
@@ -920,7 +923,8 @@
           '<button type="button" class="pg-btn" data-gapage="' + (page + 1) + '"' + (page >= pages ? " disabled" : "") + ">下一页 ›</button>" +
           '<button type="button" class="pg-btn" data-gapage="' + pages + '"' + (page >= pages ? " disabled" : "") + ">末页 »</button>" +
         "</span>" +
-        '<label class="pg-size">每页 <select class="pg-size" data-pager="ga">' + sizeOpts + "</select> 条</label>" +
+        '<label class="pg-size">每页 <input type="number" class="pg-size" data-pager="ga" min="1" max="500" value="' + gaPager.size + '" style="width:64px;padding:3px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:6px;text-align:center;"> 条</label>' +
+        (pages > 1 ? '<label class="pg-jump">跳至 <input type="number" data-gajump="1" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + page + '" style="width:56px;padding:3px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:6px;text-align:center;"> / ' + pages + ' 页</label>' : "") +
         "</div>";
     }
     function gaRender(events) {
@@ -977,13 +981,24 @@
       if (pb && !pb.disabled) { gaPager.page = parseInt(pb.getAttribute("data-gapage"), 10); gaRender(window.gaEvents); }
     });
     $("ga-table").addEventListener("change", function (e) {
-      if (e.target.matches("select.pg-size[data-pager='ga']")) {
+      if (e.target.matches("input.pg-size[data-pager='ga']")) {
         var v = parseInt(e.target.value, 10);
-        if ([10, 20, 50].indexOf(v) < 0) v = 10;
+        if (!isFinite(v)) v = 10;
+        if (v < 1) v = 1;
+        if (v > 500) v = 500;
         gaPager.size = v;
         gaPager.page = 1;
         try { localStorage.setItem("gw_audit_page_size", String(v)); } catch (err) {}
         gaRender(window.gaEvents);
+        return;
+      }
+      if (e.target.getAttribute("data-gajump")) {
+        var ajp = parseInt(e.target.value, 10);
+        if (isFinite(ajp)) {
+          var amx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          gaPager.page = Math.min(Math.max(1, ajp), amx);
+          gaRender(window.gaEvents);
+        }
       }
     });
     // 点击审计行内授权 ID → 滚动定位到授权台账对应行并短暂高亮
@@ -1108,13 +1123,16 @@
         }
         nums += btn(String(p), p, { current: p === gaOps.page });
       }
+      var gopFrom = gaOps.total === 0 ? 0 : (gaOps.page - 1) * gaOps.pageSize + 1;
+      var gopTo = Math.min(gaOps.total, gaOps.page * gaOps.pageSize);
       box.innerHTML =
-        '<span>第 ' + gaOps.page + " / " + pages + " 页 · 共 " + gaOps.total + " 条</span>" +
+        '<span>当前显示第 ' + gopFrom + ' - ' + gopTo + ' 条 · 共 ' + gaOps.total + " 条 · 第 " + gaOps.page + " / " + pages + " 页</span>" +
         btn("« 首页", 1, { disabled: gaOps.page === 1 }) +
         btn("‹ 上一页", gaOps.page - 1, { disabled: gaOps.page === 1 }) + nums +
         btn("下一页 ›", gaOps.page + 1, { disabled: gaOps.page === pages }) +
         btn("末页 »", pages, { disabled: gaOps.page === pages }) +
-        '<label>每页 <input type="number" id="gaops-psize" min="1" max="100" value="' + gaOps.pageSize + '" style="width:52px;padding:3px 6px;font:inherit;color:var(--text);background:var(--bg-term,#141824);border:1px solid var(--border,#2a2e3d);border-radius:6px;"> 条</label>';
+        '<label>每页 <input type="number" id="gaops-psize" min="1" max="100" value="' + gaOps.pageSize + '" style="width:52px;padding:3px 6px;font:inherit;color:var(--text);background:var(--bg-term,#141824);border:1px solid var(--border,#2a2e3d);border-radius:6px;text-align:center;"> 条</label>' +
+        (pages > 1 ? '<label>跳至 <input type="number" id="gaops-jump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + gaOps.page + '" style="width:56px;padding:3px 6px;font:inherit;color:var(--text);background:var(--bg-term,#141824);border:1px solid var(--border,#2a2e3d);border-radius:6px;text-align:center;"> / ' + pages + ' 页</label>' : "");
     }
     function gaopsRender(j) {
       gaOps.total = j.total || 0;
@@ -1190,6 +1208,15 @@
       loadGaops();
     });
     $("gaops-pager").addEventListener("change", function (e) {
+      if (e.target.id === "gaops-jump") {
+        var opjp = parseInt(e.target.value, 10);
+        if (isFinite(opjp)) {
+          var opmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          gaOps.page = Math.min(Math.max(1, opjp), opmx);
+          loadGaops();
+        }
+        return;
+      }
       if (e.target.id !== "gaops-psize") return;
       var v = parseInt(e.target.value, 10) || 10;
       if (v < 1) v = 1;
@@ -1249,7 +1276,7 @@
       });
       if (!order.length) {
         tb.innerHTML = '<tr><td colspan="6" style="padding:20px;color:#8fa3b8;">暂无注册用户与授权记录（用户在 gw-admin.html 注册后出现在此）</td></tr>';
-        $("gapp-pager").innerHTML = '<span class="pg-info">共 0 条 · 第 1/1 页</span>';
+        $("gapp-pager").innerHTML = '<span class="pg-info">当前显示第 0 - 0 条 · 共 0 条 · 第 1/1 页</span>';
         updateGappSelCount(); return;
       }
       /* GW-GRANTPAGE-20261122：客户端分页（数据在内存数组 order 中），页大小 10/20/50，默认 10，localStorage 记忆 gw_grant_page_size */
@@ -1298,11 +1325,9 @@
         if (i > 0 && n - gNums[i - 1] > 1) gBtns += '<span class="pg-gap">…</span>';
         gBtns += '<button type="button" class="pg-btn' + (n === gappPager.page ? " on" : "") + '" data-grpage="' + n + '">' + n + "</button>";
       });
-      var gSizeOpts = [10, 20, 50].map(function (s) {
-        return '<option value="' + s + '"' + (s === gappPager.size ? " selected" : "") + ">" + s + "</option>";
-      }).join("");
+      var gSizeMax = Math.max(50, order.length);
       $("gapp-pager").innerHTML =
-        '<span class="pg-info">共 ' + order.length + " 条 · 第 " + gappPager.page + "/" + pages + " 页</span>" +
+        '<span class="pg-info">当前显示第 ' + (gStart + 1) + ' - ' + (gStart + pageOrder.length) + " 条 · 共 " + order.length + " 条 · 第 " + gappPager.page + "/" + pages + " 页</span>" +
         '<span class="pg-btns">' +
           '<button type="button" class="pg-btn" data-grpage="1"' + (gappPager.page <= 1 ? " disabled" : "") + '>« 首页</button>' +
           '<button type="button" class="pg-btn" data-grpage="' + (gappPager.page - 1) + '"' + (gappPager.page <= 1 ? " disabled" : "") + ">‹ 上一页</button>" +
@@ -1310,11 +1335,12 @@
           '<button type="button" class="pg-btn" data-grpage="' + (gappPager.page + 1) + '"' + (gappPager.page >= pages ? " disabled" : "") + ">下一页 ›</button>" +
           '<button type="button" class="pg-btn" data-grpage="' + pages + '"' + (gappPager.page >= pages ? " disabled" : "") + ">末页 »</button>" +
         "</span>" +
-        '<label class="pg-size">每页 <select class="pg-size" data-pager="gapp">' + gSizeOpts + "</select> 条</label>";
+        '<label class="pg-size">每页 <input type="number" class="pg-size" data-pager="gapp" min="1" max="' + gSizeMax + '" value="' + gappPager.size + '" style="width:64px;padding:3px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:6px;text-align:center;"> 条</label>' +
+        (pages > 1 ? '<label class="pg-jump">跳至 <input type="number" data-grjump="1" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + gappPager.page + '" style="width:56px;padding:3px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:6px;text-align:center;"> / ' + pages + ' 页</label>' : "");
       updateGappSelCount();
     }
     /* GW-GRANTPAGE-20261122：授权管理分页状态与交互（事件委托） */
-    var gappPager = { page: 1, size: Math.max(10, [10, 20, 50].indexOf(parseInt(localStorage.getItem("gw_grant_page_size"), 10)) >= 0 ? parseInt(localStorage.getItem("gw_grant_page_size"), 10) : 10) };
+    var gappPager = { page: 1, size: Math.max(1, Math.min(500, parseInt(localStorage.getItem("gw_grant_page_size"), 10) || 10)) };
     $("gapp-pager").addEventListener("click", function (e) {
       var b = e.target.closest("[data-grpage]");
       if (!b || b.disabled) return;
@@ -1322,12 +1348,24 @@
       renderGapp();
     });
     $("gapp-pager").addEventListener("change", function (e) {
-      if (!e.target.matches("select.pg-size[data-pager='gapp']")) return;
-      var v = parseInt(e.target.value, 10);
-      if ([10, 20, 50].indexOf(v) < 0) v = 10;
-      gappPager.size = v; gappPager.page = 1;
-      try { localStorage.setItem("gw_grant_page_size", String(v)); } catch (err) {}
-      renderGapp();
+      if (e.target.matches("input.pg-size[data-pager='gapp']")) {
+        var v = parseInt(e.target.value, 10);
+        if (!isFinite(v)) v = 10;
+        if (v < 1) v = 1;
+        if (v > 500) v = 500;
+        gappPager.size = v; gappPager.page = 1;
+        try { localStorage.setItem("gw_grant_page_size", String(v)); } catch (err) {}
+        renderGapp();
+        return;
+      }
+      if (e.target.getAttribute("data-grjump")) {
+        var gjp = parseInt(e.target.value, 10);
+        if (isFinite(gjp)) {
+          var gmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          gappPager.page = Math.min(Math.max(1, gjp), gmx);
+          renderGapp();
+        }
+      }
     });
     $("gapp-tbody").addEventListener("click", function (e) {
       var chipX = e.target.closest(".ga-chip-x");
@@ -1469,7 +1507,7 @@
     };
     var GWLOG_EVENT_ZH = { register: "注册", login: "登录", email_verified: "邮箱验证通过",
       resource_auto_granted: "验证联动自动审批资源", user_self_deleted: "用户注销账号（自杀）" };
-    var gwlog = { email: "", tab: "ops", page: 1, pageSize: 20, pages: 1, total: 0, sel: {}, lastItems: [] };
+    var gwlog = { email: "", tab: "ops", page: 1, pageSize: Math.max(1, Math.min(100, parseInt(localStorage.getItem("gwlog_page_size"), 10) || 20)), pages: 1, total: 0, sel: {}, lastItems: [] };
     function gwlogSyncTabs() {
       document.querySelectorAll("#gwlog-tabs [data-gwtab]").forEach(function (b) {
         var on = b.getAttribute("data-gwtab") === gwlog.tab;
@@ -1649,11 +1687,53 @@
     }
     function gwlogPager() {
       var box = $("gwlog-pager");
+      var gwFrom = gwlog.total === 0 ? 0 : (gwlog.page - 1) * gwlog.pageSize + 1;
+      var gwTo = Math.min(gwlog.total, gwlog.page * gwlog.pageSize);
+      var gwBtn = function (label, p, dis, cur) {
+        return '<button type="button" class="ga-btn" data-gwpage="' + p + '"' + (dis ? " disabled" : "") +
+          (cur ? " style='border-color:#34d399;color:#34d399;'" : "") + ">" + label + "</button>";
+      };
+      var gwNums = "";
+      var gwDots = false;
+      for (var gp = 1; gp <= gwlog.pages; gp++) {
+        if (gwlog.pages > 9 && gp > 2 && gp < gwlog.pages - 1 && Math.abs(gp - gwlog.page) > 1) {
+          if (!gwDots) { gwNums += "<span>…</span>"; gwDots = true; }
+          continue;
+        }
+        gwDots = false;
+        gwNums += gwBtn(String(gp), gp, false, gp === gwlog.page);
+      }
       box.innerHTML =
-        '<span>共 ' + gwlog.total + " 条 · 第 " + gwlog.page + " / " + gwlog.pages + " 页</span>" +
-        '<button type="button" class="ga-btn" data-gwpage="' + (gwlog.page - 1) + '"' + (gwlog.page <= 1 ? " disabled" : "") + ">上一页</button>" +
-        '<button type="button" class="ga-btn" data-gwpage="' + (gwlog.page + 1) + '"' + (gwlog.page >= gwlog.pages ? " disabled" : "") + ">下一页</button>";
+        '<span>当前显示第 ' + gwFrom + ' - ' + gwTo + ' 条 · 共 ' + gwlog.total + " 条 · 第 " + gwlog.page + " / " + gwlog.pages + " 页</span>" +
+        '<span style="display:inline-flex;gap:6px;align-items:center;">' +
+        gwBtn("« 首页", 1, gwlog.page <= 1, false) +
+        gwBtn("‹ 上一页", gwlog.page - 1, gwlog.page <= 1, false) +
+        gwNums +
+        gwBtn("下一页 ›", gwlog.page + 1, gwlog.page >= gwlog.pages, false) +
+        gwBtn("末页 »", gwlog.pages, gwlog.page >= gwlog.pages, false) +
+        "</span>" +
+        '<label>每页 <input type="number" id="gwlog-psize" data-maxpages="' + gwlog.pages + '" min="1" max="100" value="' + gwlog.pageSize + '" style="width:56px;padding:3px 6px;font:inherit;color:var(--text);background:var(--bg-term,#141824);border:1px solid var(--border,#2a2e3d);border-radius:6px;text-align:center;"> 条</label>' +
+        (gwlog.pages > 1 ? '<label>跳至 <input type="number" id="gwlog-jump" data-maxpages="' + gwlog.pages + '" min="1" max="' + gwlog.pages + '" value="' + gwlog.page + '" style="width:56px;padding:3px 6px;font:inherit;color:var(--text);background:var(--bg-term,#141824);border:1px solid var(--border,#2a2e3d);border-radius:6px;text-align:center;"> / ' + gwlog.pages + ' 页</label>' : "");
     }
+    $("gwlog-pager").addEventListener("change", function (e) {
+      if (e.target.id === "gwlog-jump") {
+        var gjp = parseInt(e.target.value, 10);
+        if (isFinite(gjp)) {
+          var gmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          gwlog.page = Math.min(Math.max(1, gjp), gmx);
+          loadGlog();
+        }
+        return;
+      }
+      if (e.target.id !== "gwlog-psize") return;
+      var v = parseInt(e.target.value, 10);
+      if (!isFinite(v)) v = 20;
+      if (v < 1) v = 1;
+      if (v > 100) v = 100;
+      gwlog.pageSize = v; gwlog.page = 1;
+      try { localStorage.setItem("gwlog_page_size", String(v)); } catch (err) {}
+      loadGlog();
+    });
 
     /* ============================================================
        官网更新记录（v2.6.0）：数据源 assets/data/site-updates.json
@@ -1704,7 +1784,7 @@
           ' <span style="font-size:13px;font-weight:normal;color:var(--text);">' + esc(v.summary || "") + '</span>' +
           ' <span style="margin-left:auto;color:#8fa3b8;font-size:12px;" class="upd-arrow">' + arrow + '</span></h3>' + itemsWrap + '</div>';
       }).join("") || '<p style="color:#8fa3b8;">暂无更新记录</p>';
-      $("upd-pager").innerHTML = fullPager(j.versions.length, updPage, updPageSize, "upd", [3, 5, 10, 15, 30]);
+      $("upd-pager").innerHTML = fullPager(j.versions.length, updPage, updPageSize, "upd", [3, 5, 10, 15, 30], true);
     }
     $("upd-refresh").addEventListener("click", function () { loadUpdates(true); });
     /* 更新记录分页交互（委托：翻页按钮 + 每页条数下拉,页大小记忆 upd_page_size） */
@@ -1726,8 +1806,19 @@
       updRender();
     });
     $("upd-pager").addEventListener("change", function (e) {
+      if (e.target.getAttribute("data-updjump")) {
+        var ujp = parseInt(e.target.value, 10);
+        if (isFinite(ujp)) {
+          var umx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          updPage = Math.min(Math.max(1, ujp), umx);
+          updRender();
+        }
+        return;
+      }
       if (!e.target.getAttribute("data-updsize")) return;
       updPageSize = parseInt(e.target.value, 10) || 5;
+      if (updPageSize < 1) updPageSize = 1;
+      if (updPageSize > 30) updPageSize = 30;
       try { localStorage.setItem("upd_page_size", String(updPageSize)); } catch (err) {}
       updPage = 1;
       updRender();
@@ -1739,7 +1830,7 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           var el = $("admin-site-ver");
-          if (j && j.current && el) el.textContent = "官网版本 v" + j.current;
+          if (j && j.current && el) el.textContent = " · 官网版本 v" + j.current;
         })
         .catch(function () {});
     })();
@@ -1911,9 +2002,20 @@
         loadDaysDevLog();
       });
       $("daysdev-pager").addEventListener("change", function (e) {
+        if (e.target.getAttribute("data-daysdevjump")) {
+          var djp = parseInt(e.target.value, 10);
+          if (isFinite(djp)) {
+            var dmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+            daysDevPage = Math.min(Math.max(1, djp), dmx);
+            loadDaysDevLog();
+          }
+          return;
+        }
         if (!e.target.getAttribute("data-daysdevsize")) return;
         var n = parseInt(e.target.value, 10);
-        if ([10, 20, 50, 100, 200].indexOf(n) < 0) n = 10;
+        if (!isFinite(n)) n = 10;
+        if (n < 1) n = 1;
+        if (n > 200) n = 200;
         daysDevPageSize = n; daysDevPage = 1;
         try { localStorage.setItem("daysdev_page_size", String(n)); } catch (err) {}
         loadDaysDevLog();
@@ -1998,9 +2100,20 @@
       });
       // 每页条数
       $("dist-pager").addEventListener("change", function (e) {
+        if (e.target.id === "dist-jump") {
+          var djp = parseInt(e.target.value, 10);
+          if (isFinite(djp)) {
+            var dmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+            var dp = Math.min(Math.max(1, djp), dmx);
+            if (dp !== distState.page) { distState.page = dp; distRender(); }
+          }
+          return;
+        }
         if (e.target.id !== "dist-page-size") return;
         var n = parseInt(e.target.value, 10);
-        if ([5, 10, 20, 50, 100].indexOf(n) < 0) n = 10;
+        if (!isFinite(n)) n = 10;
+        if (n < 1) n = 1;
+        if (n > 100) n = 100;
         distState.pageSize = n;
         distState.page = 1;
         try { localStorage.setItem("dist_page_size", String(n)); } catch (err) {}
@@ -2060,7 +2173,7 @@
         return '<option value="' + n + '"' + (n === distState.pageSize ? " selected" : "") + '>' + n + ' 条/页</option>';
       }).join("");
       $("dist-pager").innerHTML =
-        '<span class="pg-info">显示第 ' + from + ' - ' + to + ' 条 · 共 ' + items.length + ' 条 · 第 ' +
+        '<span class="pg-info">当前显示第 ' + from + ' - ' + to + ' 条 · 共 ' + items.length + ' 条 · 第 ' +
         distState.page + ' / ' + pages + ' 页</span>' +
         '<span class="pg-btns">' +
         btn("« 首页", 1, distState.page === 1, false) +
@@ -2069,7 +2182,8 @@
         btn("下一页 ›", distState.page + 1, distState.page >= pages, false) +
         btn("末页 »", pages, distState.page >= pages, false) +
         '</span>' +
-        '<span class="pg-size">每页 <select id="dist-page-size" style="padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;cursor:pointer;">' + opts + '</select></span>';
+        '<span class="pg-size">每页 <input type="number" id="dist-page-size" min="1" max="100" value="' + distState.pageSize + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> 条</span>' +
+        (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" id="dist-jump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + distState.page + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> / ' + pages + ' 页</span>' : "");
     }
     /* 卡片标题链接点击 → 打开全量取值聚合弹窗;数字链接点击 → 打开该取值设备明细弹窗 */
     $("st-grid").addEventListener("click", function (e) {
@@ -2128,9 +2242,20 @@
         if (p >= 1 && p !== recState.page) { recState.page = p; recLoad(); }
       });
       $("rec-pager").addEventListener("change", function (e) {
+        if (e.target.id === "rec-jump") {
+          var cjp = parseInt(e.target.value, 10);
+          if (isFinite(cjp)) {
+            var cmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+            var cp = Math.min(Math.max(1, cjp), cmx);
+            if (cp !== recState.page) { recState.page = cp; recLoad(); }
+          }
+          return;
+        }
         if (e.target.id !== "rec-page-size") return;
         var n = parseInt(e.target.value, 10);
-        if ([5, 10, 20, 50, 100].indexOf(n) < 0) n = 10;
+        if (!isFinite(n)) n = 10;
+        if (n < 1) n = 1;
+        if (n > 100) n = 100;
         recState.pageSize = n;
         recState.page = 1;
         try { localStorage.setItem("rec_page_size", String(n)); } catch (err) {}
@@ -2352,8 +2477,8 @@
         return '<option value="' + n + '"' + (n === recState.pageSize ? " selected" : "") + '>' + n + ' 条/页</option>';
       }).join("");
       $("rec-pager").innerHTML =
-        '<span class="pg-info">共 ' + recState.total + ' 台 · 第 ' + recState.page + ' / ' + pages +
-        ' 页 · 本页显示第 ' + from + ' - ' + to + ' 台</span>' +
+        '<span class="pg-info">当前显示第 ' + from + ' - ' + to + ' 条 · 共 ' + recState.total + ' 条 · 第 ' + recState.page + ' / ' + pages +
+        ' 页</span>' +
         '<span class="pg-btns">' +
         btn("« 首页", 1, recState.page === 1, false) +
         btn("‹ 上一页", recState.page - 1, recState.page === 1, false) +
@@ -2361,7 +2486,8 @@
         btn("下一页 ›", recState.page + 1, recState.page >= pages, false) +
         btn("末页 »", pages, recState.page >= pages, false) +
         '</span>' +
-        '<span class="pg-size">每页 <select id="rec-page-size" style="padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;cursor:pointer;">' + opts + '</select></span>';
+        '<span class="pg-size">每页 <input type="number" id="rec-page-size" min="1" max="100" value="' + recState.pageSize + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> 条</span>' +
+        (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" id="rec-jump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + recState.page + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> / ' + pages + ' 页</span>' : "");
     }
 
     /* 可编辑的统计字段白名单(与服务端 update 动作一致;启动次数/首次上报/客户端类型不开放编辑) */
@@ -2469,8 +2595,8 @@
         return '<option value="' + n + '"' + (n === state.stPageSize ? " selected" : "") + '>' + n + ' 条/页</option>';
       }).join("");
       $("st-pager").innerHTML =
-        '<span class="pg-info">共 ' + total + ' 台 · 第 ' + state.stPage + ' / ' + pages +
-        ' 页 · 本页显示第 ' + from + ' - ' + to + ' 条</span>' +
+        '<span class="pg-info">当前显示第 ' + from + ' - ' + to + ' 条 · 共 ' + total + ' 条 · 第 ' + state.stPage + ' / ' + pages +
+        ' 页</span>' +
         '<span class="pg-btns">' +
         btn("« 首页", 1, state.stPage === 1, false) +
         btn("‹ 上一页", state.stPage - 1, state.stPage === 1, false) +
@@ -2478,11 +2604,12 @@
         btn("下一页 ›", state.stPage + 1, state.stPage >= pages, false) +
         btn("末页 »", pages, state.stPage >= pages, false) +
         '</span>' +
-        '<span class="pg-size">每页 <select id="st-page-size" style="padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;cursor:pointer;">' + opts + '</select></span>';
+        '<span class="pg-size">每页 <input type="number" id="st-page-size" min="1" max="200" value="' + state.stPageSize + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> 条</span>' +
+        (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" id="st-jump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + state.stPage + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> / ' + pages + ' 页</span>' : "");
     }
 
     /* ---------- v5.1.4:顶部统计卡片明细弹窗(累计设备数/近7天活跃/近24小时活跃 → 设备记录列表) ---------- */
-    var topState = { window: "all", title: "", page: 1, pageSize: 10 };
+    var topState = { window: "all", title: "", page: 1, pageSize: Math.max(1, Math.min(100, parseInt(localStorage.getItem("top_page_size"), 10) || 10)) };
     function topEnsureModal() {
       if (document.getElementById("topModal")) return;
       var m = document.createElement("div");
@@ -2503,6 +2630,25 @@
         if (!b || b.disabled) return;
         var p = parseInt(b.getAttribute("data-topage"), 10);
         if (p >= 1 && p !== topState.page) { topState.page = p; topLoad(); }
+      });
+      $("top-pager").addEventListener("change", function (e) {
+        if (e.target.id === "top-jump") {
+          var tjp = parseInt(e.target.value, 10);
+          if (isFinite(tjp)) {
+            var tmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+            topState.page = Math.min(Math.max(1, tjp), tmx);
+            topLoad();
+          }
+          return;
+        }
+        if (e.target.id !== "top-psize") return;
+        var n = parseInt(e.target.value, 10);
+        if (!isFinite(n)) n = 10;
+        if (n < 1) n = 1;
+        if (n > 100) n = 100;
+        topState.pageSize = n; topState.page = 1;
+        try { localStorage.setItem("top_page_size", String(n)); } catch (err) {}
+        topLoad();
       });
     }
     function topLoad() {
@@ -2525,12 +2671,27 @@
           return '<button type="button" data-topage="' + page + '"' + (dis ? " disabled" : "") +
             (cur ? ' class="pg-cur"' : "") + '>' + label + '</button>';
         };
-        $("top-pager").innerHTML = '<span class="pg-info">共 ' + total + ' 台 · 第 ' + topState.page + ' / ' + pages +
-          ' 页 · 本页显示第 ' + from + ' - ' + to + ' 台</span>' +
+        var topNums = "";
+        var topDots = false;
+        for (var tp = 1; tp <= pages; tp++) {
+          if (pages > 9 && tp > 2 && tp < pages - 1 && Math.abs(tp - topState.page) > 1) {
+            if (!topDots) { topNums += "<span class='pg-dots'>…</span>"; topDots = true; }
+            continue;
+          }
+          topDots = false;
+          topNums += btn(String(tp), tp, false, tp === topState.page);
+        }
+        $("top-pager").innerHTML = '<span class="pg-info">当前显示第 ' + from + ' - ' + to + ' 条 · 共 ' + total +
+          ' 条 · 第 ' + topState.page + ' / ' + pages + ' 页</span>' +
           '<span class="pg-btns">' +
+          btn("« 首页", 1, topState.page === 1, false) +
           btn("‹ 上一页", topState.page - 1, topState.page === 1, false) +
+          topNums +
           btn("下一页 ›", topState.page + 1, topState.page >= pages, false) +
-          '</span>';
+          btn("末页 »", pages, topState.page >= pages, false) +
+          '</span>' +
+          '<span class="pg-size">每页 <input type="number" id="top-psize" min="1" max="100" value="' + topState.pageSize + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> 条</span>' +
+          (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" id="top-jump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + topState.page + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> / ' + pages + ' 页</span>' : "");
       }).catch(function () {
         $("top-table-wrap").innerHTML = '<p style="color:#ff6b6b;">加载失败，请重试</p>';
       });
@@ -2548,7 +2709,7 @@
     var stLogPage = 1;
     var stLogPageSize = Math.max(1, parseInt(localStorage.getItem("stlog_page_size") || "10", 10) || 10); // 默认每页 10 条
     /* 通用完整分页条:当前显示第几条到第几条 共几条 · 首页/上一页/页码…/下一页/末页 · 每页显示几条(项目级规范) */
-    function fullPager(total, page, pageSize, prefix, sizes) {
+    function fullPager(total, page, pageSize, prefix, sizes, short) {
       sizes = sizes || [10, 20, 50, 100, 200];
       var pages = Math.max(1, Math.ceil(total / pageSize));
       if (page > pages) page = pages;
@@ -2568,10 +2729,8 @@
         dots = false;
         nums += btn(String(p), p, false, p === page);
       }
-      var opts = sizes.map(function (n) {
-        return '<option value="' + n + '"' + (n === pageSize ? " selected" : "") + '>' + n + ' 条/页</option>';
-      }).join("");
-      return '<span class="pg-info">当前显示第 ' + from + ' - ' + to + ' 条 · 共 ' + total + ' 条 · 第 ' + page + ' / ' + pages + ' 页</span>' +
+      var maxSize = Math.max(1, sizes[sizes.length - 1] || 200);
+      return '<span class="pg-info">' + (short ? "当前第 " : "当前显示第 ") + from + ' - ' + to + ' 条 · 共 ' + total + ' 条 · 第 ' + page + ' / ' + pages + ' 页</span>' +
         '<span class="pg-btns">' +
         btn("« 首页", 1, page === 1, false) +
         btn("‹ 上一页", page - 1, page === 1, false) +
@@ -2579,7 +2738,8 @@
         btn("下一页 ›", page + 1, page >= pages, false) +
         btn("末页 »", pages, page >= pages, false) +
         '</span>' +
-        '<span class="pg-size">每页 <select data-' + prefix + 'size="1" style="padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;cursor:pointer;">' + opts + '</select></span>';
+        '<span class="pg-size">每页 <input type="number" data-' + prefix + 'size="1" min="1" max="' + maxSize + '" value="' + pageSize + '" style="width:64px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> 条</span>' +
+        (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" data-' + prefix + 'jump="1" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + page + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> / ' + pages + ' 页</span>' : "");
     }
     /* 提交动态行渲染(内嵌列表与弹窗共用):单行铺满列表宽度,超宽自动省略号截断;每个弹窗链接带唯一 data-uid */
     var stLinkUid = 0;
@@ -2636,9 +2796,20 @@
       loadStLog();
     });
     $("st-log-pager").addEventListener("change", function (e) {
+      if (e.target.getAttribute("data-stlogjump")) {
+        var sjp = parseInt(e.target.value, 10);
+        if (isFinite(sjp)) {
+          var smx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          stLogPage = Math.min(Math.max(1, sjp), smx);
+          loadStLog();
+        }
+        return;
+      }
       if (!e.target.getAttribute("data-stlogsize")) return;
       var n = parseInt(e.target.value, 10);
-      if ([10, 20, 50, 100, 200].indexOf(n) < 0) n = 10;
+      if (!isFinite(n)) n = 10;
+      if (n < 1) n = 1;
+      if (n > 200) n = 200;
       stLogPageSize = n; stLogPage = 1;
       try { localStorage.setItem("stlog_page_size", String(n)); } catch (err) {}
       loadStLog();
@@ -2700,9 +2871,20 @@
         loadStLogModal();
       });
       $("stlogm-pager").addEventListener("change", function (e) {
+        if (e.target.getAttribute("data-stlogmjump")) {
+          var mjp = parseInt(e.target.value, 10);
+          if (isFinite(mjp)) {
+            var mmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+            stLogModalPage = Math.min(Math.max(1, mjp), mmx);
+            loadStLogModal();
+          }
+          return;
+        }
         if (!e.target.getAttribute("data-stlogmsize")) return;
         var n = parseInt(e.target.value, 10);
-        if ([10, 20, 50, 100, 200].indexOf(n) < 0) n = 10;
+        if (!isFinite(n)) n = 10;
+        if (n < 1) n = 1;
+        if (n > 200) n = 200;
         stLogModalPageSize = n; stLogModalPage = 1;
         try { localStorage.setItem("stlogm_page_size", String(n)); } catch (err) {}
         loadStLogModal();
@@ -2882,11 +3064,7 @@
         dots = false;
         nums += btn(String(p), p, false, p === page);
       }
-      var sizes = [10, 20, 50, 100];
-      var opts = sizes.map(function (n) {
-        return '<option value="' + n + '"' + (n === pageSize ? " selected" : "") + '>' + n + ' 条/页</option>';
-      }).join("");
-      return '<span class="pg-info">共 ' + total + ' 条 · 当前显示第 ' + from + ' - ' + to + ' 条 · 第 ' + page + ' / ' + pages + ' 页</span>' +
+      return '<span class="pg-info">当前显示第 ' + from + ' - ' + to + ' 条 · 共 ' + total + ' 条 · 第 ' + page + ' / ' + pages + ' 页</span>' +
         '<span class="pg-btns">' +
         btn("« 首页", 1, page === 1, false) +
         btn("‹ 上一页", page - 1, page === 1, false) +
@@ -2894,7 +3072,8 @@
         btn("下一页 ›", page + 1, page >= pages, false) +
         btn("末页 »", pages, page >= pages, false) +
         '</span>' +
-        '<span class="pg-size">每页 <select data-vsize="' + prefix + '" style="padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;cursor:pointer;">' + opts + '</select></span>';
+        '<span class="pg-size">每页 <input type="number" data-vsize="' + prefix + '" min="1" max="100" value="' + pageSize + '" style="width:64px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> 条</span>' +
+        (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" data-vjump="' + prefix + '" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + page + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> / ' + pages + ' 页</span>' : "");
     }
     function renderVisitSummary(s) {
       $("v-today-pv").textContent = s.todayPv;
@@ -3042,9 +3221,20 @@
         if (p >= 1 && p !== vDetail.page) { vDetail.page = p; vDetailLoad(); }
       });
       $("visit-pager").addEventListener("change", function (e) {
+        if (e.target.getAttribute("data-vjump") === "vdpage") {
+          var vjp = parseInt(e.target.value, 10);
+          if (isFinite(vjp)) {
+            var vmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+            vDetail.page = Math.min(Math.max(1, vjp), vmx);
+            vDetailLoad();
+          }
+          return;
+        }
         if (e.target.getAttribute("data-vsize") !== "vdpage") return;
         var n = parseInt(e.target.value, 10);
-        if ([10, 20, 50, 100].indexOf(n) < 0) n = 10;
+        if (!isFinite(n)) n = 10;
+        if (n < 1) n = 1;
+        if (n > 100) n = 100;
         vDetail.pageSize = n; vDetail.page = 1; vDetailLoad();
       });
     }
@@ -3208,9 +3398,20 @@
       loadVisitRecent();
     });
     $("v-pager").addEventListener("change", function (e) {
+      if (e.target.getAttribute("data-vjump") === "vpage") {
+        var rjp = parseInt(e.target.value, 10);
+        if (isFinite(rjp)) {
+          var rmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          vstPage = Math.min(Math.max(1, rjp), rmx);
+          loadVisitRecent();
+        }
+        return;
+      }
       if (e.target.getAttribute("data-vsize") !== "vpage") return;
       var n = parseInt(e.target.value, 10);
-      if ([10, 20, 50, 100].indexOf(n) < 0) n = 20;
+      if (!isFinite(n)) n = 20;
+      if (n < 1) n = 1;
+      if (n > 100) n = 100;
       vstPageSize = n; vstPage = 1;
       try { localStorage.setItem("v_page_size", String(n)); } catch (err) {}
       loadVisitRecent();
@@ -3228,9 +3429,20 @@
       loadVisitProduced();
     });
     $("v-prod-pager").addEventListener("change", function (e) {
+      if (e.target.getAttribute("data-vjump") === "vprodpage") {
+        var pjp = parseInt(e.target.value, 10);
+        if (isFinite(pjp)) {
+          var pmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          vProdPage = Math.min(Math.max(1, pjp), pmx);
+          loadVisitProduced();
+        }
+        return;
+      }
       if (e.target.getAttribute("data-vsize") !== "vprodpage") return;
       var n = parseInt(e.target.value, 10);
-      if ([10, 20, 50, 100].indexOf(n) < 0) n = 10;
+      if (!isFinite(n)) n = 10;
+      if (n < 1) n = 1;
+      if (n > 100) n = 100;
       vProdPageSize = n; vProdPage = 1;
       try { localStorage.setItem("vprod_page_size", String(n)); } catch (err) {}
       loadVisitProduced();
@@ -3338,9 +3550,20 @@
     });
     /* 每页条数设置(持久化,修改后回到第 1 页) */
     $("st-pager").addEventListener("change", function (e) {
+      if (e.target.id === "st-jump") {
+        var stjp = parseInt(e.target.value, 10);
+        if (isFinite(stjp)) {
+          var stmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          var stp = Math.min(Math.max(1, stjp), stmx);
+          if (stp !== state.stPage) { state.stPage = stp; loadListPart(); }
+        }
+        return;
+      }
       if (e.target.id !== "st-page-size") return;
       var n = parseInt(e.target.value, 10);
-      if ([5, 10, 20, 50, 100, 200].indexOf(n) < 0) n = 5;
+      if (!isFinite(n)) n = 5;
+      if (n < 1) n = 1;
+      if (n > 200) n = 200;
       state.stPageSize = n;
       state.stPage = 1;
       try { localStorage.setItem("st_page_size", String(n)); } catch (err) {}
@@ -3517,7 +3740,8 @@
         nums +
         btn("下一页 ›", state.page + 1, { disabled: state.page === pages }) +
         btn("末页 »", pages, { disabled: state.page === pages }) + '</span>' +
-        '<label class="pg-size">每页 <input type="number" id="pg-size" min="1" max="200" value="' + state.pageSize + '" /> 条</label>';
+        '<label class="pg-size">每页 <input type="number" id="pg-size" min="1" max="200" value="' + state.pageSize + '" /> 条</label>' +
+        (pages > 1 ? '<label class="pg-jump">跳至 <input type="number" id="pg-jump" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + state.page + '" style="width:56px;padding:4px 8px;font:inherit;font-size:13px;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;text-align:center;"> / ' + pages + ' 页</label>' : "");
     }
 
     function loadList() {
@@ -3708,6 +3932,15 @@
     });
 
     $("fb-pager").addEventListener("change", function (e) {
+      if (e.target.id === "pg-jump") {
+        var fjp = parseInt(e.target.value, 10);
+        if (isFinite(fjp)) {
+          var fmx = parseInt(e.target.getAttribute("data-maxpages"), 10) || 1;
+          var fp = Math.min(Math.max(1, fjp), fmx);
+          if (fp !== state.page) { state.page = fp; renderList(); }
+        }
+        return;
+      }
       if (e.target.id !== "pg-size") return;
       var n = parseInt(e.target.value, 10);
       if (!isFinite(n) || n < 1) n = 1;

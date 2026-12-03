@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>EasySSH 终端</title>
+<link rel="stylesheet" href="./xterm.css">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #0a0f14; overflow: hidden; }
+  #bar {
+    height: 26px; line-height: 26px; padding: 0 10px;
+    background: #0d151d; border-bottom: 1px solid #1b2833;
+    font: 12px/26px "HarmonyOS Sans", system-ui, sans-serif;
+    color: #8aa0b4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; gap: 8px; align-items: center;
+  }
+  /* 横屏断点：Web 侧顶栏同步收窄（与 ArkTS 顶栏压缩策略一致） */
+  @media (orientation: landscape) {
+    #bar { height: 22px; line-height: 22px; font: 11px/22px "HarmonyOS Sans", system-ui, sans-serif; }
+    #term-wrap { top: 22px; padding: 3px; }
+  }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #5f7382; flex: none; }
+  #dot.conn { background: #fbbf24; animation: blink 1s infinite; }
+  #dot.ok   { background: #34d399; }
+  #dot.err  { background: #f87171; }
+  #dot.off  { background: #f87171; }
+  @keyframes blink { 50% { opacity: .35; } }
+  #rt { color: #5f7382; margin-left: auto; flex: none; }
+  #stext { overflow: hidden; text-overflow: ellipsis; }
+  #term-wrap { position: absolute; top: 26px; left: 0; right: 0; bottom: 0; padding: 4px; }
+  .xterm .xterm-viewport { background-color: #0a0f14 !important; }
+</style>
+</head>
+<body>
+<div id="bar"><span id="dot"></span><span id="stext">初始化…</span><span id="rt"></span></div>
+<div id="term-wrap"></div>
+<script src="./xterm.js"></script>
+<script src="./addon-fit.js"></script>
+<script>
+(function () {
+  'use strict';
+  var term = new Terminal({
+    fontFamily: '"HarmonyOS Sans Mono", Cascadia Mono, Consolas, "Courier New", monospace',
+    fontSize: 14,
+    lineHeight: 1.2,
+    cursorBlink: true,
+    cursorStyle: 'block',
+    scrollback: 3000,
+    theme: {
+      background: '#0a0f14',
+      foreground: '#d8e1e8',
+      cursor: '#34d399',
+      selectionBackground: '#1d3a2f',
+      black: '#101922', red: '#f87171', green: '#34d399', yellow: '#fbbf24',
+      blue: '#60a5fa', magenta: '#c084fc', cyan: '#22d3ee', white: '#d8e1e8'
+    }
+  });
+  term.open(document.getElementById('term-wrap'));
+  term.write('\x1b[90mEasySSH 鸿蒙终端 · 网关隧道透传模式\x1b[0m\r\n');
+  term.write('\x1b[90m通道为 WSS /tunnel/<resource_id> 的 SSH 原始字节流（Binary 帧透传）。\x1b[0m\r\n');
+  term.write('\x1b[90m连接成功后此处显示远端 SSH 协议流（SSH-2.0 横幅 + 二进制帧）。\x1b[0m\r\n\r\n');
+
+  var dotEl = document.getElementById('dot');
+  var stEl = document.getElementById('stext');
+  var rtEl = document.getElementById('rt');
+  /* 2.1/2.2：重连策略已上收 GatewayBridge（本页不再自行 scheduleRecon）；
+     断开/重连状态迁移即 xterm reset，不残留旧横幅。openFlag 门控键盘上行。 */
+  var openFlag = false;
+
+  function setState(cls, text) {
+    dotEl.className = cls;
+    stEl.textContent = text;
+    stEl.title = text;
+    if (cls !== 'off') { rtEl.textContent = ''; }
+  }
+
+  /* ---- ArkTS 桥回推 ---- */
+  window.__gwState = function (state, msg) {
+    if (state === 'connecting') {
+      openFlag = false;
+      setState('conn', '连接中… 登录网关换短期 JWT → WSS 升级');
+      term.reset();
+      term.write('\x1b[90m── 网关隧道连接中 ' + (msg || '') + ' ──\x1b[0m\r\n');
+    } else if (state === 'reconnecting') {
+      openFlag = false;
+      setState('conn', '自动重连中（' + msg + '）…');
+      term.reset();
+      term.write('\x1b[90m── 自动重连 (' + msg + ') ──\x1b[0m\r\n');
+    } else if (state === 'open') {
+      openFlag = true;
+      bannerSeen = false;
+      setState('ok', '隧道已建立 · ' + '等待远端字节流');
+      term.reset();
+      term.write('\x1b[32m[隧道已连接]\x1b[0m\r\n');
+    } else if (state === 'error-token') {
+      openFlag = false;
+      setState('err', msg || 'Token 已过期或无效');
+      term.reset();
+      term.write('\x1b[31m── ' + (msg || 'Token 已过期或无效——请到 gw-admin 重新签发后更新配置') + ' ──\x1b[0m\r\n');
+    } else if (state === 'otp-required') {
+      openFlag = false;
+      setState('err', msg || '网关要求 OTP');
+      term.reset();
+      term.write('\x1b[31m── ' + (msg || '网关要求 OTP：请回配置页填写后重试') + ' ──\x1b[0m\r\n');
+    } else if (state === 'error') {
+      openFlag = false;
+      setState('err', '错误: ' + msg);
+      term.reset();
+      term.write('\x1b[31m[错误] ' + msg + '\x1b[0m\r\n');
+    } else if (state === 'closed') {
+      openFlag = false;
+      setState('off', '已断开' + (msg ? ': ' + msg : ''));
+      term.reset();
+      term.write('\x1b[33m── 已断开 (' + (msg || '未知原因') + ') ──\x1b[0m\r\n');
+    } else if (state === 'closed-manual') {
+      openFlag = false;
+      setState('off', '已手动断开');
+      term.reset();
+      term.write('\x1b[33m── 已断开 (手动) ──\x1b[0m\r\n');
+    }
+  };
+
+  var bannerSeen = false;
+  window.__gwPush = function (merged) {
+    var parts = merged.split(',');
+    for (var i = 0; i < parts.length; i++) {
+      var b64 = parts[i];
+      if (!b64) { continue; }
+      var bin = atob(b64);
+      var arr = new Uint8Array(bin.length);
+      for (var j = 0; j < bin.length; j++) { arr[j] = bin.charCodeAt(j); }
+      if (!bannerSeen && openFlag && arr.length >= 4) {
+        var head = '';
+        for (var k = 0; k < Math.min(arr.length, 16); k++) { head += String.fromCharCode(arr[k]); }
+        if (head.indexOf('SSH-') === 0) {
+          bannerSeen = true;
+          setState('ok', '隧道已建立 · 已收到远端 SSH 版本横幅（字节流透传正常）');
+        }
+      }
+      term.write(arr);
+    }
+  };
+
+  window.__gwText = function (t) { term.write(t); };
+
+  /* ---- 上行：键盘 → UTF-8 → base64 → ArkTS WS Binary ---- */
+  term.onData(function (d) {
+    if (!openFlag) { return; }
+    if (!window.easyssh || !window.easyssh.sendB64) { return; }
+    var bytes = new TextEncoder().encode(d);
+    var binStr = '';
+    for (var i = 0; i < bytes.length; i++) { binStr += String.fromCharCode(bytes[i]); }
+    window.easyssh.sendB64(btoa(binStr));
+  });
+
+  /* ---- 尺寸自适应 ----
+     优先 @xterm/addon-fit（addon-fit.js 本地打包）；加载失败回退 canvas 手动测列。
+     ResizeObserver 覆盖容器尺寸变化（Web 组件 layoutWeight/窗口 resize/软键盘避让重排），
+     window resize 兜底；滚动到底部保持提示符可见。 */
+  var measure = document.createElement('canvas').getContext('2d');
+  measure.font = '14px monospace';
+  var chW = measure.measureText('W').width || 9;
+  var chH = Math.round(14 * 1.2);
+
+  var fitAddon = null;
+  try {
+    if (window.FitAddon && window.FitAddon.FitAddon) {
+      fitAddon = new window.FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+    }
+  } catch (e) { fitAddon = null; }
+
+  function manualFit(wrap) {
+    var cols = Math.floor((wrap.clientWidth - 8) / chW);
+    var rows = Math.floor((wrap.clientHeight - 8) / chH);
+    if (cols >= 20 && rows >= 6) {
+      try { term.resize(cols, rows); } catch (e) { }
+    }
+  }
+
+  function fit() {
+    var wrap = document.getElementById('term-wrap');
+    if (!wrap) { return; }
+    if (fitAddon && fitAddon.proposeDimensions) {
+      try { fitAddon.fit(); } catch (e) { manualFit(wrap); }
+    } else {
+      manualFit(wrap);
+    }
+    try { term.scrollToBottom(); } catch (e) { }
+  }
+  window.addEventListener('resize', fit);
+  if (typeof ResizeObserver !== 'undefined') {
+    try {
+      new ResizeObserver(function () { fit(); }).observe(document.getElementById('term-wrap'));
+    } catch (e) { }
+  }
+
+  /* ---- 启动 ---- */
+  fit();
+  term.focus();
+  window.addEventListener('load', function () {
+    fit();
+    setTimeout(function () {
+      if (window.easyssh && window.easyssh.connect) { window.easyssh.connect(); }
+      else { setState('err', '桥未注册（easyssh 不可用）'); }
+    }, 400);
+  });
+  // ArkWeb load 已触发时兜底（脚本在 body 尾部，load 可能已过）
+  if (document.readyState === 'complete') {
+    setTimeout(function () {
+      if (window.easyssh && window.easyssh.connect) { window.easyssh.connect(); }
+    }, 600);
+  }
+})();
+</script>
+</body>
+</html>

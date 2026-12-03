@@ -1,5 +1,6 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # publish-site.sh —— EasySSH 官网页面级发布（与 EasyRDP deploy-token-list.sh 同口径）
+# ⚠ 规范：官网页面/API 变更前必须先更新 site-updates.json 官网版本号与官网更新记录（tools/bump-site-version.py）
 # 用法: ./publish-site.sh <相对 site/ 的文件路径...>   例: ./publish-site.sh gw-admin.html api/gateway/issue.php
 # 直接发布到服务器 webroot（EasySSH 服务器已无 5 分钟自动覆盖 cron，webroot 即终态）
 set -e

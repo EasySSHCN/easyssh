@@ -7,7 +7,8 @@ set -euo pipefail
 BUNDLE="${1:?用法: repo-sync.sh <bundle文件> <版本号>}"
 VER="${2:?用法: repo-sync.sh <bundle文件> <版本号>}"
 [ -f "$BUNDLE" ] || { echo "!! bundle 不存在: $BUNDLE"; exit 1; }
-TOKEN=$(cat /opt/dsh/home/secrets/.gittoken)
+TOKEN=$(cat /opt/dsh/home/secrets/.gittoken 2>/dev/null || true)
+# R-20261203：token 缺失容错——GitHub token 缺失时跳过 GitHub 仅推 Gitee（发布机 secrets 目录 2026-11-28 后丢失的降级路径）
 GITEE=$(cat /opt/dsh/home/secrets/.giteetoken 2>/dev/null || true)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -19,6 +20,7 @@ cd "$WORK/pub"
 # .gitignore 不排除 EasySSH-gateway/ 源码目录(仅排除其密钥真件 keys.php/config.toml/*.key),
 # 构建侧另有脱敏门禁(build-v4-local.ps1 5.6 节)拦截私钥/keys.php 真件入库。
 
+if [ -n "$TOKEN" ]; then
 GH_URL="https://EasySSHCN:${TOKEN}@github.com/EasySSHCN/easyssh.git"
 echo '==> push GitHub'
 git push -f "$GH_URL" HEAD:refs/heads/main | tail -1
@@ -26,6 +28,9 @@ git push -f "$GH_URL" HEAD:refs/heads/v5-dev | tail -1 || true
 git push -f "$GH_URL" HEAD:refs/heads/v4-dev 2>/dev/null | tail -1 || true
 git tag -f "v$VER"
 git push -f "$GH_URL" "refs/tags/v$VER" | tail -1
+else
+echo '⚠ 未配置 GitHub token(/opt/dsh/home/secrets/.gittoken)，跳过 GitHub push'
+fi
 
 if [ -n "$GITEE" ]; then
   # Gitee 私人令牌认证：用户名=Gitee 账号(easyssh)，密码=私人令牌
@@ -65,6 +70,7 @@ for pat in "EasySSH-$VER.exe" "EasySSH-$VER-portable.exe" "EasySSH-$VER-win32-x6
   [ -n "$f" ] && ATT_FILES+=("$f")
 done
 
+if [ -n "$TOKEN" ]; then
 echo "==> GitHub Release v$VER"
 GH_REL=$(curl -s --max-time 60 "https://api.github.com/repos/EasySSHCN/easyssh/releases/tags/v$VER")
 EX=$(printf '%s' "$GH_REL" | grep -o '"id": *[0-9]*' | head -1 || true)
@@ -96,6 +102,7 @@ if [ -n "${GH_ID:-}" ]; then
       "https://uploads.github.com/repos/EasySSHCN/easyssh/releases/$GH_ID/assets?name=$n" \
       | python3 -c "import json,sys;d=json.load(sys.stdin);print('    GitHub 附件', d.get('name'),'=',d.get('state') or d.get('message'))"
   done
+fi
 fi
 
 if [ -n "$GITEE" ]; then

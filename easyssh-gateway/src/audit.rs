@@ -595,12 +595,102 @@ async fn admin_issue(
     .into_response()
 }
 
+/// POST /admin/revoke 请求体（5.2.11 token 撤销）。
+#[derive(Debug, serde::Deserialize)]
+pub struct RevokeRequest {
+    /// "revoke" = 撤销 tokens 列表；"status" = 查询活跃条目数；"clear" = 清空黑名单。
+    pub action: String,
+    /// revoke 动作的 token 列表（无效/过期 token 计入 skipped，不报错）。
+    #[serde(default)]
+    pub tokens: Vec<String>,
+}
+
+/// POST /admin/revoke —— X-Admin-Key 鉴权的 token 撤销端点（5.2.11）。
+/// 内存黑名单 sha256(token)：/tunnel/:resource_id 与 /api/resources 的用户 JWT
+/// 命中即 401；AgentToken 不受影响。网关重启后黑名单清空。
+async fn admin_revoke(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    axum::Json(req): axum::Json<RevokeRequest>,
+) -> Response {
+    if let Some(resp) = check_admin_key(&state, &headers) {
+        return resp;
+    }
+    match req.action.trim() {
+        "revoke" => {
+            let now = crate::auth::Revocations::now_unix_i64();
+            let mut revoked = 0usize;
+            let mut skipped = 0usize;
+            for token in &req.tokens {
+                let token = token.trim();
+                if token.is_empty() {
+                    skipped += 1;
+                    continue;
+                }
+                // 无效/过期 token → skipped；有效 → 指纹入黑名单
+                let Ok(claims) = state.auth.validate_token(token) else {
+                    skipped += 1;
+                    continue;
+                };
+                let expire_at = (claims.exp as i64)
+                    .min(now + crate::auth::REVOKE_MAX_RETENTION_SECS);
+                if state.revocations.revoke(crate::auth::token_sha256(token), expire_at).await {
+                    revoked += 1;
+                }
+            }
+            let total = state.revocations.active_count().await;
+            let mut ev = AuditEvent::new(
+                "admin",
+                Some("admin"),
+                "admin_token_revoke",
+                "-",
+                admin_source_ip(&headers),
+            );
+            ev.error = Some(format!("revoked={revoked} skipped={skipped} total={total}"));
+            state.audit.record(ev);
+            Json(serde_json::json!({
+                "ok": true,
+                "revoked": revoked,
+                "skipped": skipped,
+                "total": total,
+            }))
+            .into_response()
+        }
+        "status" => {
+            let total = state.revocations.active_count().await;
+            Json(serde_json::json!({ "ok": true, "total": total })).into_response()
+        }
+        "clear" => {
+            let removed = state.revocations.clear().await;
+            let mut ev = AuditEvent::new(
+                "admin",
+                Some("admin"),
+                "admin_token_revoke",
+                "-",
+                admin_source_ip(&headers),
+            );
+            ev.error = Some(format!("action=clear removed={removed}"));
+            state.audit.record(ev);
+            (
+                StatusCode::OK,
+                axum::Json(serde_json::json!({
+                    "ok": true,
+                    "message": format!("黑名单已清空（移除 {removed} 条）"),
+                })),
+            )
+                .into_response()
+        }
+        _ => (StatusCode::BAD_REQUEST, "action 仅支持 revoke/status/clear").into_response(),
+    }
+}
+
 /// 管理密钥路由：/admin/*（不走 JWT auth_guard，凭 X-Admin-Key 鉴权）。
 pub fn admin_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/admin/audit", get(admin_audit))
         .route("/admin/audit.csv", get(admin_audit_csv))
         .route("/admin/issue", post(admin_issue))
+        .route("/admin/revoke", post(admin_revoke))
         .route("/admin/audit/record", post(admin_audit_record))
             .route("/admin/register-resource", post(admin_register_resource))
             .route("/admin/audit-clear", post(admin_audit_clear))
@@ -666,6 +756,7 @@ mod tests {
         agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         })
     }
 

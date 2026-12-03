@@ -196,3 +196,15 @@ powershell -ExecutionPolicy Bypass -File scripts\push-release.ps1 -Version <版�
   2. 核对 sv nginx/PHP/证书与 la 一致；
   3. 如有新机密（新增 keys.php 字段/API token）同步更新本文档机密清单。
 - 应急：生产配置重大变更（新增机密/定时任务/迁移）可手动提前刷新并记录。
+---
+
+## 鸿蒙产物随版构建（R-20261202-002 版本跟随制，2026-12-02 起）
+
+桌面版发布时，鸿蒙 HAP 按「版本跟随制」同步出包（versionName=桌面版，versionCode=major×1000000+minor×10000+patch×100+子流水）：
+
+1. 构建签名 HAP（签名配置已固化在 harmony/build-profile.json5）：
+   `hvigorw assembleHap --mode module -p product=default --no-daemon`
+   （环境：DEVECO_SDK_HOME / JAVA_HOME=jdk21 / hvigor+ohpm+node 在 DevEco Studio tools 下）
+2. 产物：`harmony\entry\build\default\outputs\default\entry-default-signed.hap` → 归档 `软件端\v<版本>\产物\`（命名 EasySSH-<ver>-harmony.hap）
+3. H2 原生 so（如启用原生 SSH 终端）：`scripts\build-ohos-bridge.ps1`（双架构 aarch64+x86_64，见 docs\H2-NATIVE-BRIDGE-DESIGN.md）
+4. 发布前检查：EMU_BOOTSTRAP_TOKEN 常量已移除（ConfigPage.ets，联调后门）+ gw-admin 撤销调试 JWT + known_hosts 校验落地（见 H2 报告 §6）

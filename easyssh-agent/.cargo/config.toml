@@ -1,0 +1,50 @@
+# easyssh-agent 交叉构建配置（win-msvc / linux-musl / android / ohos）
+# target-dir 固定短 ASCII 路径，规避 cc-rs(ring) 在超长路径下的 MSVC cl.exe
+# D8050（与 EasyRDP-agent .cargo 同款方案；并行构建可用 CARGO_TARGET_DIR 覆盖）。
+[build]
+target-dir = "B:/ess-tgt"
+
+# Linux x86_64 musl（静态）：host 无 musl 交叉 gcc，linker 用 rustup 自带 rust-lld，
+# ring 的 C 编译用 OHOS musl sysroot clang（musl-clang-x64.cmd）
+[target.x86_64-unknown-linux-musl]
+linker = "C:/Users/ZhenAn/.rustup/toolchains/stable-x86_64-pc-windows-msvc/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
+
+# Android（NDK r27c，API 24）：linker 用 NDK triple cmd 包装器（无空格路径）
+[target.aarch64-linux-android]
+linker = "C:/Users/ZhenAn/AppData/Local/Android/Sdk/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android24-clang.cmd"
+
+[target.x86_64-linux-android]
+linker = "C:/Users/ZhenAn/AppData/Local/Android/Sdk/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin/x86_64-linux-android24-clang.cmd"
+
+# OpenHarmony（DevEco SDK native llvm）：rustup ohos std 无 self-contained C 运行时，
+# linker 用 OHOS clang 驱动（复用 crates/easyssh-ohos 同款配置）
+[target.aarch64-unknown-linux-ohos]
+linker = "C:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=aarch64-linux-ohos",
+  "-C", "link-arg=--sysroot=C:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=-LC:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot/usr/lib/aarch64-linux-ohos",
+]
+
+[target.x86_64-unknown-linux-ohos]
+linker = "C:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=x86_64-linux-ohos",
+  "-C", "link-arg=--sysroot=C:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=-LC:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot/usr/lib/x86_64-linux-ohos",
+]
+
+# cc-rs（ring 的 C 编译）所需：CC/AR 值不可含空格路径。
+# android 用 NDK cmd 包装器；ohos 用本 crate 目录下的 ohos-clang-*.cmd 封装
+# （内部 -target/--sysroot/-D__MUSL__），AR 用 8.3 短路径（同 build-ohos-bridge.ps1）。
+[env]
+CC_x86_64_unknown_linux_musl = "B:/Users/ZhenAn/Documents/deepseek-harness/default-workspace/EasySSH/EasySSH-agent/musl-clang-x64.cmd"
+AR_x86_64_unknown_linux_musl = "C:/PROGRA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/llvm/bin/llvm-ar.exe"
+CC_aarch64_linux_android = "C:/Users/ZhenAn/AppData/Local/Android/Sdk/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android24-clang.cmd"
+AR_aarch64_linux_android = "C:/Users/ZhenAn/AppData/Local/Android/Sdk/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+CC_x86_64_linux_android = "C:/Users/ZhenAn/AppData/Local/Android/Sdk/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin/x86_64-linux-android24-clang.cmd"
+AR_x86_64_linux_android = "C:/Users/ZhenAn/AppData/Local/Android/Sdk/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+CC_aarch64_unknown_linux_ohos = "B:/Users/ZhenAn/Documents/deepseek-harness/default-workspace/EasySSH/EasySSH-agent/ohos-clang-aarch64.cmd"
+AR_aarch64_unknown_linux_ohos = "C:/PROGRA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/llvm/bin/llvm-ar.exe"
+CC_x86_64_unknown_linux_ohos = "B:/Users/ZhenAn/Documents/deepseek-harness/default-workspace/EasySSH/EasySSH-agent/ohos-clang-x86_64.cmd"
+AR_x86_64_unknown_linux_ohos = "C:/PROGRA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/llvm/bin/llvm-ar.exe"

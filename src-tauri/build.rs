@@ -48,10 +48,30 @@ fn main() {
         .define("HAVE_MEMSET", None) // fko_common.h bzero 兜底宏开关
         .warnings(false)
         .opt_level(2);
-    if cfg!(windows) {
+    // R-20261202 修正：cfg!(windows) 判定的是构建宿主而非 target——android target 下
+    // build script 仍在 Windows 上运行，原 if 恒真，导致 -DWIN32 误入 android 编译
+    // （fko_common.h 走 Win32 分支 include <io.h>，bionic 无此头，编译失败）。
+    // 改按 CARGO_CFG_TARGET_OS 分支；Android/Linux 用 config.h（MSVC 最小集）之外的
+    // 命令行宏补开 POSIX 头；<endian.h>（bionic/glibc 均自带）提供 sha2.c 需要的
+    // BYTE_ORDER/LITTLE_ENDIAN/BIG_ENDIAN。
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "windows" {
         build.define("WIN32", None); // fwknop 源内 Win32 随机源/timeb 分支开关
         // MSVC 下 getlogin.c 使用 advapi32!GetUserNameA（fwknop win32/ 移植 shim）
         println!("cargo:rustc-link-lib=advapi32");
+    } else {
+        for d in [
+            "HAVE_UNISTD_H",
+            "HAVE_SYS_TIME_H",
+            "HAVE_TIME_H",
+            "HAVE_ERRNO_H",
+            "HAVE_NETINET_IN_H",
+            "HAVE_SYS_SOCKET_H",
+            "HAVE_SYS_TYPES_H",
+            "HAVE_ENDIAN_H",
+        ] {
+            build.define(d, "1");
+        }
     }
     for f in [
         "base64.c", "cipher_funcs.c", "digest.c",

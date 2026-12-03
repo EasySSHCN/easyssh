@@ -531,6 +531,7 @@ mod tests {
         agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         })
     }
 

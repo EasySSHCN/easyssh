@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -166,6 +166,27 @@
     .pg-btn:disabled { opacity: .35; cursor: not-allowed; }
     .pg-gap { color: var(--text-dim); padding: 0 3px; }
 
+    /* ---------- GW-TOKMGR-20261203：已签发 token 批量管理（勾选列+工具条+停止态） ---------- */
+    .tok-toolbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 2px 4px 12px; font-size: .84rem;
+    }
+    .tok-toolbar .tk-selinfo { color: var(--text-dim); }
+    .tok-toolbar .gw-btn-sm { padding: 5px 14px; }
+    .tok-table th.t-sel, .tok-table td.t-sel { width: 34px; text-align: center; white-space: nowrap; }
+    .tok-table input[type="checkbox"] { accent-color: #34d399; width: 15px; height: 15px; cursor: pointer; vertical-align: middle; }
+    .tok-table .tok-stopped-badge { color: #94a3b8; }
+    .tok-table tr.tok-row-stopped td { opacity: .78; }
+    .tok-table .t-acts button { margin-right: 4px; }
+    /* ---------- GW-AGENTDL-20261203：Agent 下载与安装 ---------- */
+    .agent-dl-pre {
+      margin: 0; padding: 12px 14px; background: var(--bg-term); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: .78rem;
+      color: var(--text); white-space: pre-wrap; word-break: break-all; overflow-x: auto;
+    }
+    .agent-dl-link { color: var(--accent); font-family: var(--font-mono); font-size: .8rem; word-break: break-all; }
+    .agent-dl-sha { font-size: .72rem; color: var(--text-dim); font-family: var(--font-mono); word-break: break-all; margin-top: 3px; }
+
     /* ---------- GW-TOKDETAIL-20261122：签发时间详情弹层 ---------- */
     .tok-modal-mask {
       position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 400;
@@ -284,6 +305,7 @@
               Agent：生成一次性 enrollment token（10 分钟有效），在目标机执行 <code>easyssh-agent --enroll &lt;token&gt;</code> 上线后资源自动翻「在线」。
               <strong style="color:#fbbf24;">注意：SSH 为长连接会话，Agent 掉线 = 会话中断（无法自动恢复），请保持目标机 Agent 常驻。</strong>
               每用户最多登记 3 台（签发 token 不限次）。
+              Agent 在哪里下载、怎么安装？见下方「<a href="#agent-card" style="color:var(--accent);">🔧 Agent 下载与安装</a>」。
             </div>
           </form>
         </section>
@@ -304,6 +326,69 @@
             <tr><td>目标机命令</td><td style="color:var(--accent);">easyssh-agent --enroll &lt;上方 token&gt;</td></tr>
           </table>
           <div class="form-hint" style="margin-top:12px;">把 token 交给目标机上的 easyssh-agent 完成 enroll（10 分钟内执行）；Agent 反向注册成功后，下方资源卡片自动翻「在线」。</div>
+        </section>
+
+        <!-- GW-AGENTDL-20261203：Agent 下载与安装（内网反向形态必读） -->
+        <section class="gw-card" id="agent-card" style="margin-bottom:22px;">
+          <h3 style="margin:0 0 10px;">🔧 Agent 下载与安装（内网反向）</h3>
+          <p class="form-hint" style="margin:0 0 12px;">
+            「内网 Agent 反向」形态：目标机<strong>无需公网 IP、无需端口转发</strong>——easyssh-agent 常驻目标机并主动外连网关
+            （WSS 443，仅出网），把本机 sshd（127.0.0.1:22）反向接入云网关。流程：上方「登记我的资源」选
+            <em>内网 Agent 反向</em> → 获得一次性 enrollment token（10 分钟有效）→ 目标机安装 Agent 并执行
+            <code>easyssh-agent --enroll &lt;token&gt;</code> → 资源自动翻「在线」。
+          </p>
+          <table class="cfg-table">
+            <tr>
+              <td>Windows x64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-win-x64.zip">easyssh-agent-v0.1.0-win-x64.zip</a>
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="win">d03df377c699795bcdb0e25faec93dc9410c77a21e98987fbfde79b0cc1f695b</span></div></td>
+            </tr>
+            <tr>
+              <td>Linux x86_64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-linux-x86_64.tar.gz">easyssh-agent-v0.1.0-linux-x86_64.tar.gz</a>
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="linux">55e196e9682a425356a381cee5f626360ee258ba79f8f150caf7f03f3aac9462</span></div></td>
+            </tr>
+            <tr>
+              <td>Android arm64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-android-arm64.tar.gz">easyssh-agent-v0.1.0-android-arm64.tar.gz</a>
+                （Termux 等终端环境运行）
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="android">be00582d594aab6574c0c54e26fb619fa3a625d757553f0cc39b84fc942d3c7c</span></div></td>
+            </tr>
+            <tr>
+              <td>HarmonyOS arm64</td>
+              <td><a class="agent-dl-link" href="downloads/easyssh-agent-v0.1.0-ohos-arm64.tar.gz">easyssh-agent-v0.1.0-ohos-arm64.tar.gz</a>
+                （鸿蒙设备，需可执行 CLI 环境）
+                <div class="agent-dl-sha">SHA256：<span data-agent-sha="ohos">84f13c2bedbaa8fbf1dc2a4a13fc5bd0284dc4ea5dad1398f70e52f3c9c55c67</span></div></td>
+            </tr>
+          </table>
+          <h4 style="margin:16px 0 8px;font-size:.95rem;">Linux 安装（systemd 常驻）</h4>
+          <div class="agent-dl-pre">tar xzf easyssh-agent-v0.1.0-linux-x86_64.tar.gz
+sudo cp easyssh-agent /usr/local/bin/
+sudo mkdir -p /etc/easyssh-agent
+sudo cp agent.example.toml /etc/easyssh-agent/agent.toml
+sudo vi /etc/easyssh-agent/agent.toml    # 填 gateway_url = "https://easyssh.cn" 与 resource_id（资源 ID）
+sudo easyssh-agent --config /etc/easyssh-agent/agent.toml --enroll &lt;登记资源返回的token&gt;
+sudo cp easyssh-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now easyssh-agent
+journalctl -u easyssh-agent -f          # 观察「agent online」即上线成功</div>
+          <h4 style="margin:16px 0 8px;font-size:.95rem;">Windows 安装（SCM 服务常驻）</h4>
+          <div class="agent-dl-pre">解压 easyssh-agent-v0.1.0-win-x64.zip 至 C:\Program Files\EasySSHAgent\
+# 1) 首次 enroll（管理员 PowerShell；token 来自「登记我的资源（内网 Agent 反向）」）：
+.\easyssh-agent.exe --enroll &lt;登记资源返回的token&gt;
+# 2) 注册并启动服务（binPath= 等号后必须有空格）：
+sc create EasySSHAgent binPath= "C:\Program Files\EasySSHAgent\easyssh-agent.exe --service" start= auto
+sc start EasySSHAgent
+# 卸载：sc stop EasySSHAgent &amp;&amp; sc delete EasySSHAgent</div>
+          <h4 style="margin:16px 0 8px;font-size:.95rem;">Android / HarmonyOS 安装</h4>
+          <div class="agent-dl-pre"># Android（Termux）：pkg install -y openssl; tar xzf easyssh-agent-v0.1.0-android-arm64.tar.gz
+chmod +x easyssh-agent
+./easyssh-agent --config agent.toml --enroll &lt;token&gt;   # 前台运行；配合 termux-services 可常驻
+# HarmonyOS：解压后置于设备可执行环境（如开发板终端），运行方式同上（CLI 形态）</div>
+          <p class="form-hint" style="margin-top:12px;">
+            <strong style="color:#fbbf24;">注意：SSH 为长连接会话，Agent 掉线 = 会话中断（无法自动恢复）</strong>，请务必配置开机自启/崩溃自动拉起；
+            建议 ssh 客户端启用 <code>ServerAliveInterval 30</code> / <code>ServerAliveCountMax 3</code> 防空闲断连；
+            Agent 默认只允许连接本机 127.0.0.1:22，不接受配置外目标。SHA256 校验：<a class="agent-dl-link" href="downloads/SHA256SUMS">SHA256SUMS</a>。
+          </p>
         </section>
 
         <h2 style="font-size:1.15rem;margin:0 0 14px;">我的网关资源</h2>
@@ -336,7 +421,7 @@
 
         <!-- 签发记录列表（GW-TOKENLIST-20261122 对齐 EasyRDP：最近 50 条 · 每页 10 条 · 脱敏 + 分页 + 秒级倒数） -->
         <hr id="tok-divider" class="page-divider" style="border:none;border-top:1px solid var(--border);margin:26px 0 24px;display:none;">
-        <h2 id="tok-title" style="display:none;">已签发的 token<span class="tok-sub">（最近 50 条 · 每页 10 条 · token 默认脱敏，点击可见/复制）</span></h2>
+        <h2 id="tok-title" style="display:none;">已签发的 token<span class="tok-sub">（最近 50 条 · 每页 10 条 · 支持勾选批量停止/删除 · token 默认脱敏，点击可见/复制）</span></h2>
         <section id="issue-history" class="gw-card" style="display:none;">
           <div style="overflow-x:auto;">
             <div id="tok-list"><div class="tok-empty">加载中…</div></div>
@@ -366,7 +451,9 @@
   <!-- 站点统一页脚（与其他站页一致） -->
   <footer class="site-footer">
     <div class="container">
-      <div class="footer-bottom">
+      
+      <div class="friend-links" style="border-top:1px solid var(--border);margin-top:16px;padding-top:12px;text-align:center;color:var(--text-dim);font-size:13px;">友情链接：<a href="https://easyrdp.cn/" target="_blank" rel="noopener">EasyRDP官网</a> · <a href="https://xdownload.cn/" target="_blank" rel="noopener">XDownload官网</a></div>
+<div class="footer-bottom">
         <span>© 2026 EasySSH Contributors · 以 <a href="license.html">MIT</a> 协议开源 · EasySSH 云网关用户服务台</span>
         <span>本页面仅面向网关用户自助服务 · 管理员请走内部后台</span>
         <span class="lang-foot">🌐 <a href="index.html" hreflang="en">English</a></span>
@@ -689,29 +776,34 @@
       var _savedSort = JSON.parse(localStorage.getItem("gw_tok_sort") || "null");
       if (_savedSort && _savedSort.key && _savedSort.dir) TOK_SORT = _savedSort;
     } catch (e) {}
-    var TOK_SORT_COLS = [["time", "签发时间"], ["res", "资源 ID"], ["host", "网关地址"], ["port", "端口"], ["tls", "TLS"], ["exp", "有效期"], ["status", "状态"]];
+    /* GW-TOKMGR-20261203：去掉 TLS 列（恒为「启用」，腾列宽给批量操作列） */
+    var TOK_SORT_COLS = [["time", "签发时间"], ["res", "资源 ID"], ["host", "网关地址"], ["port", "端口"], ["exp", "有效期"], ["status", "状态"]];
+    /* GW-TOKMGR-20261203：勾选集合（存 __tokList 全局下标，翻页/重渲染后仍保留） */
+    var TOK_SEL = new Set();
     function tokSortVal(t, key) {
       switch (key) {
         case "time": { var v = parseInt(t.ts, 10) || 0; return v; }
         case "res": return String(t.resource_id || "").toLowerCase();
         case "host": return String((t.gateway || {}).host || "").toLowerCase();
         case "port": return parseInt((t.gateway || {}).port, 10) || 0;
-        case "tls": return 0;
         case "exp": return parseInt(t.expires_in, 10) || 0;
         case "status": return (t.expired ? 1e12 : 0) + (parseInt(t.remaining, 10) || 0);
       }
       return 0;
     }
     function tokHeadHtml() {
-      return TOK_SORT_COLS.map(function (c) {
-        var arrow = "";
-        if (TOK_SORT.key === c[0]) arrow = '<span class="sort-arrow">' + (TOK_SORT.dir === 1 ? "▲" : "▼") + "</span>";
-        return '<th class="sortable" data-tsort="' + c[0] + '" title="点击排序">' + c[1] + arrow + "</th>";
-      }).join("") + "<th>token</th><th>操作</th>";
+      /* GW-TOKMGR-20261203：首列勾选框（表头为「全选本页」） */
+      return '<th class="t-sel" title="全选/取消本页"><input type="checkbox" id="tok-selall"></th>' +
+        TOK_SORT_COLS.map(function (c) {
+          var arrow = "";
+          if (TOK_SORT.key === c[0]) arrow = '<span class="sort-arrow">' + (TOK_SORT.dir === 1 ? "▲" : "▼") + "</span>";
+          return '<th class="sortable" data-tsort="' + c[0] + '" title="点击排序">' + c[1] + arrow + "</th>";
+        }).join("") + "<th>token</th><th>操作</th>";
     }
     function loadTokens() {
       api("my_issues").then(function (j) {
         var list = (j && j.issues) || [];
+        TOK_SEL.clear(); // GW-TOKMGR：重新拉取后清空勾选（下标对应关系已变）
         $("tok-title").style.display = "";
         $("tok-divider").style.display = ""; // GW-DIVIDER-20261122
         $("issue-history").style.display = "";
@@ -737,27 +829,43 @@
       var gw = t.gateway || {};
       var host = gw.host || "easyssh.cn";
       var port = gw.port != null && gw.port > 0 ? gw.port : 443;
+      var stopped = t.stopped === true; // GW-TOKMGR-20261203：已停止（token 源文已抹除）
       var expTxt = t.expires_in >= 31536000 ? "长期（约10年）"
         : t.expires_in >= 86400 ? Math.round(t.expires_in / 86400) + " 天"
         : t.expires_in >= 3600 ? Math.round(t.expires_in / 3600) + " 小时"
         : Math.round(t.expires_in / 60) + " 分钟";
-      return '<tr>' +
+      /* GW-TOKMGR：状态列——已停止 > 已过期 > 倒数 */
+      var statusCell = stopped
+        ? '<td class="tok-stopped-badge">已停止</td>'
+        : (t.expired
+          ? '<td class="tok-expired-badge">已过期</td>'
+          /* GW-TOKTICK-20261122：data-rem 剩余秒数，供每秒异步倒数刷新 */
+          : '<td class="tok-active" data-rem="' + parseInt(t.remaining, 10) + '">剩余 ' + esc(fmtRemaining(t.remaining)) + '</td>');
+      /* GW-TOKMGR：token 列——已停止显示占位说明；未停止默认脱敏前 8 位 */
+      var tokCell = stopped
+        ? '<span class="tok-masked">（已停止，源文已抹除）</span>'
+        : tok.slice(0, 8) + '<span class="tok-masked">…</span>';
+      /* GW-TOKMGR：操作列——显示/复制/停止（已停止或已过期不再给停止）+ 删除（恒可用） */
+      var actsCell = '<td class="t-acts" style="white-space:nowrap;">';
+      if (!stopped) {
+        actsCell +=
+          '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-show="' + i + '">显示</button> ' +
+          '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-copy="' + i + '">复制</button> ';
+        if (!t.expired) {
+          actsCell += '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-stop="' + i + '" title="标记失效并尽力网关即时吊销">停止</button> ';
+        }
+      }
+      actsCell += '<button type="button" class="gw-btn gw-btn-danger gw-btn-sm" data-tok-del="' + i + '">删除</button></td>';
+      return '<tr' + (stopped ? ' class="tok-row-stopped"' : '') + '>' +
+        '<td class="t-sel"><input type="checkbox" data-tok-sel="' + i + '"' + (TOK_SEL.has(i) ? ' checked' : '') + '></td>' +
         '<td class="t-time"><a class="t-time-link" data-tok-detail="' + i + '">' + esc(fmtLocalTime(t.ts)) + '</a></td>' +
         '<td class="t-res">' + esc(t.resource_id || "—") + '</td>' +
         '<td class="t-host">' + esc(host) + '</td>' +
         '<td class="t-port">' + esc(String(port)) + '</td>' +
-        '<td class="t-tls">启用</td>' +
         '<td class="t-exp">' + esc(expTxt) + '</td>' +
-        (t.expired
-          ? '<td class="tok-expired-badge">已过期</td>'
-          /* GW-TOKTICK-20261122：data-rem 剩余秒数，供每秒异步倒数刷新 */
-          : '<td class="tok-active" data-rem="' + parseInt(t.remaining, 10) + '">剩余 ' + esc(fmtRemaining(t.remaining)) + '</td>') +
-        '<td class="t-tok" data-shown="0" data-idx="' + i + '">' +
-          tok.slice(0, 8) + '<span class="tok-masked">…</span></td>' +
-        '<td style="white-space:nowrap;">' +
-          '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-show="' + i + '">显示</button> ' +
-          '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-copy="' + i + '">复制</button>' +
-        '</td>' +
+        statusCell +
+        '<td class="t-tok" data-shown="' + (stopped ? "1" : "0") + '" data-idx="' + i + '">' + tokCell + '</td>' +
+        actsCell +
       '</tr>';
     }
     function renderTokenPage(page) {
@@ -774,17 +882,37 @@
       }
       var total = list.length;
       var pages = Math.max(1, Math.ceil(total / TOK_PAGE_SIZE));
+      window.__tokPages = pages; /* 供跳页输入框越界钳制 */
       page = Math.min(Math.max(1, page), pages);
       tokCurrentPage = page;
       var start = (page - 1) * TOK_PAGE_SIZE;
       var rows = list.slice(start, start + TOK_PAGE_SIZE);
+      /* GW-TOKMGR-20261203：记录本页全局下标（供全选本页），渲染批量工具条 */
+      window.__tokPageIdx = rows.map(function (t, k) { return start + k; });
+      /* GW-TOKMGR：清掉已不存在的下标（列表刷新后可能变短） */
+      Array.from(TOK_SEL).forEach(function (ix) { if (ix >= total) TOK_SEL.delete(ix); });
+      var toolbar = '<div class="tok-toolbar">' +
+        '<span class="tk-selinfo" id="tok-selinfo">已选 ' + TOK_SEL.size + ' 条</span>' +
+        '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm" data-tok-batch="stop" id="tok-batch-stop"' + (TOK_SEL.size ? '' : ' disabled') + '>批量停止</button>' +
+        '<button type="button" class="gw-btn gw-btn-danger gw-btn-sm" data-tok-batch="del" id="tok-batch-del"' + (TOK_SEL.size ? '' : ' disabled') + '>批量删除</button>' +
+        '<span class="tk-selinfo">停止 = 标记失效并尽力网关即时吊销 · 删除 = 仅移除本列表记录</span>' +
+      '</div>';
       $("tok-list").innerHTML =
+        toolbar +
         '<table class="tok-table"><thead><tr>' +
           tokHeadHtml() +
         '</tr></thead><tbody>' +
         rows.map(function (t, k) { return tokRowHtml(t, start + k); }).join("") +
         '</tbody></table>' + tokPagerHtml(page, pages, total);
       startTokCountdown(); // GW-TOKTICK-20261122：渲染完启动/续期每秒倒数
+    }
+    /* GW-TOKMGR-20261203：同步工具条按钮态（勾选变化后调用） */
+    function tokUpdateBatchBtns() {
+      var info = $("tok-selinfo");
+      if (info) info.textContent = "已选 " + TOK_SEL.size + " 条";
+      var bs = $("tok-batch-stop"), bd = $("tok-batch-del");
+      if (bs) bs.disabled = TOK_SEL.size === 0;
+      if (bd) bd.disabled = TOK_SEL.size === 0;
     }
     /* GW-TOKSORT-20261122：表头点击排序（同键二次点击反转方向，写入 localStorage） */
     $("tok-list").addEventListener("click", function (e) {
@@ -808,8 +936,10 @@
         if (idx > 0 && n - nums[idx - 1] > 1) btns += '<span class="pg-gap">…</span>';
         btns += '<button type="button" class="pg-btn' + (n === page ? ' on' : '') + '" data-tok-page="' + n + '">' + n + '</button>';
       });
+      var tokFrom = total === 0 ? 0 : (page - 1) * TOK_PAGE_SIZE + 1;
+      var tokTo = Math.min(total, page * TOK_PAGE_SIZE);
       return '<div class="tok-pager">' +
-        '<span class="pg-info">共 ' + total + ' 条 · 第 ' + page + '/' + pages + ' 页' +
+        '<span class="pg-info">当前显示第 ' + tokFrom + ' - ' + tokTo + ' 条 · 共 ' + total + ' 条 · 第 ' + page + '/' + pages + ' 页' +
           /* GW-PGSIZE-20261122：每页条数选择 */
           '<span style="margin-left:12px;">每页 ' +
           /* GW-PGSIZE2-20261122：自定义输入框（1-50，数据源上限 50 条） */
@@ -823,7 +953,10 @@
           btns +
           '<button type="button" class="pg-btn" data-tok-page="' + (page + 1) + '"' + (page >= pages ? ' disabled' : '') + '>›</button>' +
           '<button type="button" class="pg-btn" data-tok-page="' + pages + '"' + (page >= pages ? ' disabled' : '') + '>末页 »</button>' +
-        '</span></div>';
+        '</span>' +
+        /* PGJUMP-20261128：跳页输入框（多页时显示，回车/change 直达，越界钳制） */
+        (pages > 1 ? '<span class="pg-jump">跳至 <input type="number" data-tok-jump="1" data-maxpages="' + pages + '" min="1" max="' + pages + '" value="' + page + '" style="width:56px;padding:3px 8px;font:inherit;font-size:.84rem;color:var(--text);background:var(--bg-term);border:1px solid var(--border);border-radius:6px;text-align:center;"> / ' + pages + ' 页</span>' : '') +
+        '</div>';
     }
     /* GW-TOKTICK-20261122：剩余 xx 分 xx 秒 每秒异步倒数刷新 */
     var tokCountdownTimer = null;
@@ -845,19 +978,98 @@
         });
       }, 1000);
     }
-    // 列表交互（事件委托）：翻页 / 显示 / 隐藏 / 复制
+    /* GW-TOKMGR-20261203：停止/删除统一出口（keys = my_issues 的 k/ts 毫秒数组） */
+    function tokOp(action, keys, doneMsg) {
+      return api(action, { keys: keys }).then(function (j) {
+        toast(j.message || doneMsg, "ok");
+      }).catch(function (err) {
+        if (!err.silent) toast(err.message || "操作失败", "err");
+      }).finally(function () {
+        TOK_SEL.clear();
+        loadTokens(); // 停止/删除后以服务端状态为准，重新拉取渲染
+      });
+    }
+    /* GW-TOKMGR：勾选下标 → 服务端回传键数组（k = 签发时间毫秒） */
+    function tokKeysOf(indexes) {
+      return indexes.map(function (i) {
+        var t = (window.__tokList || [])[i];
+        return t && t.k != null ? t.k : null;
+      }).filter(function (k) { return k != null; });
+    }
+    // 列表交互（事件委托）：全选 / 勾选 / 翻页 / 显示 / 隐藏 / 复制 / 停止 / 删除 / 批量
     $("tok-list").addEventListener("click", function (e) {
+      /* GW-TOKMGR：表头全选本页 */
+      var selAll = e.target.closest("#tok-selall");
+      if (selAll) {
+        var pageIdx = window.__tokPageIdx || [];
+        pageIdx.forEach(function (ix) { if (selAll.checked) TOK_SEL.add(ix); else TOK_SEL.delete(ix); });
+        renderTokenPage(tokCurrentPage); // 重渲染恢复勾选框状态
+        return;
+      }
+      /* GW-TOKMGR：单行勾选 */
+      var sel = e.target.closest("[data-tok-sel]");
+      if (sel) {
+        var si = parseInt(sel.getAttribute("data-tok-sel"), 10);
+        if (sel.checked) TOK_SEL.add(si); else TOK_SEL.delete(si);
+        tokUpdateBatchBtns();
+        return;
+      }
       var dt = e.target.closest("[data-tok-detail]");
       if (dt) { showTokDetail(parseInt(dt.getAttribute("data-tok-detail"), 10)); return; }
       var pg = e.target.closest("[data-tok-page]");
       if (pg && !pg.disabled) { renderTokenPage(parseInt(pg.getAttribute("data-tok-page"), 10)); return; }
+      /* GW-TOKMGR：单条停止 */
+      var stopBtn = e.target.closest("[data-tok-stop]");
+      if (stopBtn) {
+        var sti = parseInt(stopBtn.getAttribute("data-tok-stop"), 10);
+        var stt = (window.__tokList || [])[sti];
+        if (!stt || stt.stopped) return;
+        if (!window.confirm("确认停止该 token？\n\n停止后：该记录标记「已停止」，token 源文将被抹除（此后不可再复制）；\n网关支持吊销时立即失效，否则在剩余有效期内自然失效。")) return;
+        stopBtn.disabled = true;
+        tokOp("stop_issues", tokKeysOf([sti]), "已停止");
+        return;
+      }
+      /* GW-TOKMGR：单条删除（仅移除列表记录与留痕，不影响网关侧剩余有效期） */
+      var delBtn = e.target.closest("[data-tok-del]");
+      if (delBtn) {
+        var di = parseInt(delBtn.getAttribute("data-tok-del"), 10);
+        var dtok = (window.__tokList || [])[di];
+        if (!dtok) return;
+        if (!window.confirm("确认删除该条签发记录？\n\n仅从列表移除记录与留痕；token 本身在网关侧仍按原有效期自然过期。")) return;
+        delBtn.disabled = true;
+        tokOp("delete_issues", tokKeysOf([di]), "已删除");
+        return;
+      }
+      /* GW-TOKMGR：批量停止 / 批量删除 */
+      var batchBtn = e.target.closest("[data-tok-batch]");
+      if (batchBtn && !batchBtn.disabled) {
+        var bact = batchBtn.getAttribute("data-tok-batch");
+        var idxs = Array.from(TOK_SEL);
+        if (!idxs.length) return;
+        if (bact === "stop") {
+          var stopKeys = tokKeysOf(idxs.filter(function (ix) {
+            var t = (window.__tokList || [])[ix];
+            return t && !t.stopped && !t.expired;
+          }));
+          if (!stopKeys.length) { toast("所选记录均已停止/已过期，无需停止", "err"); return; }
+          if (!window.confirm("确认批量停止所选 " + stopKeys.length + " 条 token？\n\n停止后：记录标记「已停止」，token 源文将被抹除（此后不可再复制）；\n网关支持吊销时立即失效，否则在剩余有效期内自然失效。")) return;
+          batchBtn.disabled = true;
+          tokOp("stop_issues", stopKeys, "已批量停止");
+        } else if (bact === "del") {
+          var delKeys = tokKeysOf(idxs);
+          if (!delKeys.length) { toast("所选记录无效", "err"); return; }
+          if (!window.confirm("确认批量删除所选 " + delKeys.length + " 条记录？\n\n仅从列表移除记录与留痕；token 本身在网关侧仍按原有效期自然过期。")) return;
+          batchBtn.disabled = true;
+          tokOp("delete_issues", delKeys, "已批量删除");
+        }
+        return;
+      }
       var showBtn = e.target.closest("[data-tok-show]");
-      var copyBtn = e.target.closest("[data-tok-copy]");
       var copyBtn = e.target.closest("[data-tok-copy]");
       if (showBtn) {
         var i = parseInt(showBtn.getAttribute("data-tok-show"), 10);
         var t = (window.__tokList || [])[i];
-        if (!t) return;
+        if (!t || t.stopped) return; // GW-TOKMGR：已停止记录源文已抹除，不可显示
         var txt = showBtn.closest("tr").querySelector(".t-tok");
         var shown = txt.getAttribute("data-shown") === "1";
         if (shown) {
@@ -872,12 +1084,21 @@
       } else if (copyBtn) {
         var j = parseInt(copyBtn.getAttribute("data-tok-copy"), 10);
         var tok = (window.__tokList || [])[j];
-        if (!tok) return;
+        if (!tok || tok.stopped) return;
         copyText(tok.token, function () { toast("token 已复制到剪贴板", "ok"); });
       }
     });
-    /* GW-PGSIZE2-20261122：自定义每页条数（1-50 越界钳制，重置回第 1 页并重渲染） */
+    /* GW-PGSIZE2-20261122：自定义每页条数（1-50 越界钳制，重置回第 1 页并重渲染）；PGJUMP-20261128：跳页直达 */
     $("tok-list").addEventListener("change", function (e) {
+      var jp = e.target.closest("[data-tok-jump]");
+      if (jp) {
+        var tv = parseInt(jp.value, 10);
+        if (isFinite(tv)) {
+          var tmx = parseInt(jp.getAttribute("data-maxpages"), 10) || parseInt(window.__tokPages, 10) || 1;
+          renderTokenPage(Math.min(Math.max(1, tv), tmx));
+        }
+        return;
+      }
       var sz = e.target.closest(".pg-size");
       if (!sz) return;
       var v = parseInt(sz.value, 10);
@@ -899,9 +1120,16 @@
         : ein >= 86400 ? Math.round(ein / 86400) + " 天"
         : ein >= 3600 ? Math.round(ein / 3600) + " 小时"
         : Math.round(ein / 60) + " 分钟";
-      var status = t.expired
-        ? '<span class="tok-expired-badge">已过期</span>'
-        : '<span class="tok-active">剩余 ' + esc(fmtRemaining(t.remaining)) + '</span>';
+      /* GW-TOKMGR-20261203：已停止记录在详情中展示状态且不再给出 token 源文 */
+      var stopped = t.stopped === true;
+      var status = stopped
+        ? '<span class="tok-stopped-badge">已停止</span>'
+        : (t.expired
+          ? '<span class="tok-expired-badge">已过期</span>'
+          : '<span class="tok-active">剩余 ' + esc(fmtRemaining(t.remaining)) + '</span>');
+      var tokRowCell = stopped
+        ? '<span class="tok-masked">（已停止，源文已抹除）</span>'
+        : esc(t.token || "");
       var old = document.getElementById("tok-modal-mask");
       if (old) old.remove();
       var mask = document.createElement("div");
@@ -920,11 +1148,12 @@
             '<tr><td>认证方式</td><td>Token（JWT）</td></tr>' +
             '<tr><td>有效期</td><td>' + esc(expTxt) + '（' + ein + ' 秒）</td></tr>' +
             '<tr><td>状态</td><td>' + status + '</td></tr>' +
-            '<tr><td>token</td><td style="font-family:var(--font-mono);font-size:.78rem;color:var(--accent);word-break:break-all;">' + esc(t.token || "") + '</td></tr>' +
+            '<tr><td>token</td><td style="font-family:var(--font-mono);font-size:.78rem;color:var(--accent);word-break:break-all;">' + tokRowCell + '</td></tr>' +
           '</table>' +
+          (stopped ? '' :
           '<div style="margin-top:16px;display:flex;gap:10px;">' +
             '<button type="button" class="gw-btn gw-btn-outline gw-btn-sm btn-copy" data-copy-target="tok-detail-token">复制 token</button>' +
-          '</div>' +
+          '</div>') +
           '<span id="tok-detail-token" style="position:absolute;opacity:0;pointer-events:none;">' + esc(t.token || "") + '</span>' +
         '</div>';
       document.body.appendChild(mask);

@@ -31,3 +31,10 @@ easyssh-gateway/config.toml
 easyssh-gateway/*.key
 easyssh-gateway/private/
 easyssh-gateway/target/
+
+# R-20261202-002: 鸿蒙工程——构建产物/缓存/IDE/签名机密禁入,源码入库
+harmony/entry/build/
+harmony/.hvigor/
+harmony/.idea/
+harmony/.sign/
+harmony/ohos/

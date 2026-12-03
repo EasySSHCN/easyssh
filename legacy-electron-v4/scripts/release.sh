@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # EasySSH 一键发布脚本：语法检查 → 构建 → zip → git 提交/打 tag/push → GitHub Release 同步发布 → Gitee Release 同步发布
 # 用法: GITHUB_TOKEN=ghp_xxx [GITEE_TOKEN=xxx] bash scripts/release.sh "本次版本说明(可选,默认取 README 最新条目)"
 # Gitee 凭据:未设置 GITEE_TOKEN 时自动从加密库 /opt/dsh/.gitee-vault 解密读取(AES-256-CBC,密钥同目录 key 文件)
@@ -137,6 +137,7 @@ else
   echo "⚠ 未设置 GITEE_TOKEN 且加密库不可读，跳过 Gitee Release"
 fi
 
+echo "  ⚠ 流程卡点：若本次包含官网页面/api 变更，必须先更新 site-updates.json 官网版本号与官网更新记录（tools/bump-site-version.py）"
 echo "==> 8/8 官网(easyssh.cn)同步上线"
 # 权威源是 README(功能总览/使用/版本历史),sync.js 重新生成 site-data.json 并打包下载产物;
 # deploy.sh 同步 site/ -> /www/wwwroot/easyssh.cn(无权限时由 root 定时任务每 5 分钟自动上线)

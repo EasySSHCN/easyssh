@@ -75,6 +75,7 @@ mod tests {
             .merge(crate::auth::router(Arc::clone(&state)))
             .merge(tunnel::router(Arc::clone(&state)))
             .merge(crate::agent::router())
+            .merge(crate::audit::admin_router(Arc::clone(&state)))
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -107,6 +108,7 @@ mod tests {
         agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         })
     }
 
@@ -194,6 +196,7 @@ mod tests {
         agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         });
         let addr = spawn_gateway(Arc::clone(&state)).await;
         let (status, body) = post_login(addr, r#"{"oidc_code":"devuser:user"}"#, None).await;
@@ -325,6 +328,7 @@ mod tests {
         agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         });
         let addr = spawn_gateway(Arc::clone(&state)).await;
         let (status, body) =
@@ -376,6 +380,7 @@ mod tests {
         agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         });
         let addr = spawn_gateway(Arc::clone(&state)).await;
 
@@ -489,6 +494,7 @@ mod tests {
             agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         });
         let addr = spawn_gateway(Arc::clone(&state)).await;
 
@@ -816,6 +822,7 @@ mod tests {
             agent_sessions: crate::agent::SessionSeq::new(),
             dyn_res: crate::dynres::DynRegistry::ephemeral(),
             enroll: crate::dynres::EnrollStore::new(),
+            revocations: Default::default(),
         })
     }
 
@@ -1086,5 +1093,175 @@ mod tests {
                 .agent_backend_for("u-tunnel01", &claims.roles),
             Some("127.0.0.1:22".to_string())
         );
+    }
+
+    // -----------------------------------------------------------------
+    // 5.2.11：/admin/revoke token 撤销黑名单
+    // -----------------------------------------------------------------
+
+    /// POST /admin/revoke 便捷调用（oneshot 直打 admin_router）。
+    async fn admin_revoke_call(
+        state: &Arc<AppState>,
+        key: Option<&str>,
+        body: &str,
+    ) -> (axum::http::StatusCode, serde_json::Value) {
+        use tower::ServiceExt;
+        let mut req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/admin/revoke")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .expect("build request");
+        if let Some(k) = key {
+            req.headers_mut()
+                .insert("X-Admin-Key", k.parse().expect("header value"));
+        }
+        let app = crate::audit::admin_router(Arc::clone(state)).with_state(Arc::clone(state));
+        let resp = app.oneshot(req).await.expect("oneshot");
+        let code = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.expect("body");
+        let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::json!(null));
+        (code, json)
+    }
+
+    /// 生命周期：revoke 有效/无效 token 计数、重复撤销不重复计数、
+    /// AgentToken 计 skipped、status/clear、鉴权与未知 action 回归。
+    #[tokio::test]
+    async fn admin_revoke_revoke_status_clear_lifecycle() {
+        let state = p4_state("revoke-key");
+        // 1 有效 token + 1 垃圾 token
+        let ok = state.auth.issue_token("mallory", &["user"]).unwrap();
+        let (st, j) = admin_revoke_call(
+            &state,
+            Some("revoke-key"),
+            &format!(r#"{{"action":"revoke","tokens":["{ok}","garbage-not-a-jwt"]}}"#),
+        )
+        .await;
+        assert_eq!(st, axum::http::StatusCode::OK);
+        assert_eq!(j["revoked"], serde_json::json!(1), "1 新撤销: {j}");
+        assert_eq!(j["skipped"], serde_json::json!(1), "垃圾 token 计 skipped: {j}");
+        assert_eq!(j["total"], serde_json::json!(1));
+        // 重复撤销同一 token：validate 仍通过但已在黑名单 → revoked=0
+        let (_, j) = admin_revoke_call(
+            &state,
+            Some("revoke-key"),
+            &format!(r#"{{"action":"revoke","tokens":["{ok}"]}}"#),
+        )
+        .await;
+        assert_eq!(j["revoked"], serde_json::json!(0), "重复撤销不重复计数: {j}");
+        assert_eq!(j["skipped"], serde_json::json!(0));
+        assert_eq!(j["total"], serde_json::json!(1));
+        // AgentToken 走独立 issuer，validate_token 拒绝 → skipped（撤销面不含 agent）
+        let agent_tok = state.auth.issue_agent_token("agent-x", "r1", 3600).unwrap();
+        let (_, j) = admin_revoke_call(
+            &state,
+            Some("revoke-key"),
+            &format!(r#"{{"action":"revoke","tokens":["{agent_tok}"]}}"#),
+        )
+        .await;
+        assert_eq!(j["skipped"], serde_json::json!(1), "AgentToken 不入用户撤销面: {j}");
+        // status
+        let (_, j) = admin_revoke_call(&state, Some("revoke-key"), r#"{"action":"status"}"#).await;
+        assert_eq!(j["total"], serde_json::json!(1));
+        // 鉴权回归：错 key / 无 key
+        let (st, _) = admin_revoke_call(&state, Some("wrong"), r#"{"action":"status"}"#).await;
+        assert_eq!(st, axum::http::StatusCode::UNAUTHORIZED);
+        let (st, _) = admin_revoke_call(&state, None, r#"{"action":"status"}"#).await;
+        assert_eq!(st, axum::http::StatusCode::UNAUTHORIZED);
+        // 未知 action
+        let (st, _) = admin_revoke_call(&state, Some("revoke-key"), r#"{"action":"nope"}"#).await;
+        assert_eq!(st, axum::http::StatusCode::BAD_REQUEST);
+        // clear
+        let (_, j) = admin_revoke_call(&state, Some("revoke-key"), r#"{"action":"clear"}"#).await;
+        assert_eq!(j["ok"], serde_json::json!(true));
+        let (_, j) = admin_revoke_call(&state, Some("revoke-key"), r#"{"action":"status"}"#).await;
+        assert_eq!(j["total"], serde_json::json!(0), "clear 后 total=0: {j}");
+        // 审计事件
+        assert!(state
+            .audit
+            .snapshot()
+            .iter()
+            .any(|e| e.event == "admin_token_revoke" && e.user == "admin"),
+        "必须有 admin_token_revoke 审计事件");
+    }
+
+    /// 全链路：撤销后的用户 JWT 打 /api/resources 必 401（+ token_revoked 审计），
+    /// 未撤销 token 不受影响；clear 后撤销解除（等价网关重启语义）。
+    #[tokio::test]
+    async fn revoked_user_token_rejected_by_gateway_auth() {
+        let key = "revoke-key";
+        let state = p4_state(key);
+        let addr = spawn_gateway(Arc::clone(&state)).await;
+        let client = reqwest::Client::new();
+        let alice = state.auth.issue_token("alice", &["user"]).unwrap();
+        let bob = state.auth.issue_token("bob", &["user"]).unwrap();
+
+        // 撤销前 alice 可正常访问
+        let resp = client
+            .get(format!("http://{addr}/api/resources"))
+            .header("Authorization", format!("Bearer {alice}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+        // POST /admin/revoke 撤销 alice
+        let resp = client
+            .post(format!("http://{addr}/admin/revoke"))
+            .header("X-Admin-Key", key)
+            .header("content-type", "application/json")
+            .body(format!(r#"{{"action":"revoke","tokens":["{alice}"]}}"#))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let j: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(j["revoked"], serde_json::json!(1), "{j}");
+
+        // alice 被拒：401 与无效 token 同形状 + token_revoked 审计（sub=alice）
+        let resp = client
+            .get(format!("http://{addr}/api/resources"))
+            .header("Authorization", format!("Bearer {alice}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED, "撤销 token 必 401");
+        let text = resp.text().await.unwrap();
+        assert_eq!(text, "token 无效或已过期", "与无效 token 同错误形状");
+        assert!(
+            state
+                .audit
+                .snapshot()
+                .iter()
+                .any(|e| e.event == "token_revoked" && e.user == "alice"),
+            "必须有 token_revoked 审计事件"
+        );
+
+        // bob 未撤销仍放行
+        let resp = client
+            .get(format!("http://{addr}/api/resources"))
+            .header("Authorization", format!("Bearer {bob}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK, "未撤销 token 不受影响");
+
+        // clear 后 alice 重新放行（网关重启语义等价）
+        let resp = client
+            .post(format!("http://{addr}/admin/revoke"))
+            .header("X-Admin-Key", key)
+            .header("content-type", "application/json")
+            .body(r#"{"action":"clear"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let resp = client
+            .get(format!("http://{addr}/api/resources"))
+            .header("Authorization", format!("Bearer {alice}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK, "clear 后撤销解除");
     }
 }

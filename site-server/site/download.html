@@ -1,15 +1,33 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>下载 — EasySSH</title>
+  <title>下载 - EasySSH（跨平台 SSH 客户端）</title>
   <meta name="description" content="下载 EasySSH Windows 绿色便携版：zip 解压即用，含 SHA256 校验与 SmartScreen 说明。">
   <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
   <link rel="stylesheet" href="assets/css/style.css">
     <link rel="alternate" hreflang="zh-CN" href="https://easyssh.cn/download.html">
   <link rel="alternate" hreflang="en" href="https://easyssh.cn/en/download.html">
+  <link rel="alternate" hreflang="x-default" href="https://easyssh.cn/download.html">
   <link rel="canonical" href="https://easyssh.cn/download.html">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "EasySSH",
+    "alternateName": "EasySSH（跨平台 SSH 客户端）",
+    "operatingSystem": "Windows 10/11 (x64)",
+    "applicationCategory": "developer_tools",
+    "softwareVersion": "5.0.12",
+    "description": "EasySSH 是一款免费开源（MIT）的跨平台 SSH/SFTP 终端：绿色便携、多标签会话、SFTP 传输、快捷命令、端口转发与密钥登录。",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
+    "license": "https://easyssh.cn/license.html",
+    "downloadUrl": "https://easyssh.cn/download.html",
+    "url": "https://easyssh.cn/",
+    "image": "https://easyssh.cn/assets/img/og-image.png"
+  }
+  </script>
   <meta property="og:title" content="下载 — EasySSH">
   <meta property="og:description" content="下载 EasySSH Windows 绿色便携版：zip 解压即用，含 SHA256 校验与 SmartScreen 说明。">
   <meta property="og:type" content="website">
@@ -110,6 +128,52 @@
         <p>自建网关（easyssh-gateway）已可独立部署，源码随仓库发布；官方托管云网关与用户自助管理台随本版本上线。接入步骤见<a href="manual/gateway.html">网关接入手册</a>。</p>
       </div>
 
+      <!-- GW-AGENTDL-20261203：网关 Agent 四平台下载区（安装详情见 gw-admin.html 服务台） -->
+      <h2 class="prose" id="agent" style="margin-top:48px;"># 网关 Agent（内网反向目标机）</h2>
+      <div class="prose" style="margin-top:8px;color:var(--c-text-dim);max-width:760px;">
+        <p>easyssh-agent 常驻目标机并主动外连云网关（WSS 443，仅出网），目标机<strong>无需公网 IP、无需端口转发</strong>，把本机 sshd（127.0.0.1:22）反向接入。
+        使用流程：在<a href="gw-admin.html">云网关用户服务台</a>「登记我的资源」选<em>内网 Agent 反向</em> → 获得一次性 enrollment token（10 分钟有效）→
+        目标机安装 Agent 并执行 <code>easyssh-agent --enroll &lt;token&gt;</code> 即自动上线。
+        完整安装步骤（Linux systemd / Windows 服务 / Termux / 鸿蒙）见<a href="gw-admin.html#agent-card">服务台 · Agent 下载与安装</a>。</p>
+      </div>
+      <div style="max-width:900px;margin-top:16px;">
+        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);width:150px;">🪟 Windows x64</td>
+            <td style="padding:12px 10px;">
+              <a href="downloads/easyssh-agent-v0.1.0-win-x64.zip" style="color:var(--c-accent,#34d399);font-weight:600;font-family:Consolas,monospace;font-size:13px;word-break:break-all;">easyssh-agent-v0.1.0-win-x64.zip</a>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;word-break:break-all;">SHA256: d03df377c699795bcdb0e25faec93dc9410c77a21e98987fbfde79b0cc1f695b</div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">解压后 enroll，sc create 注册服务常驻</div>
+            </td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);">🐧 Linux x86_64</td>
+            <td style="padding:12px 10px;">
+              <a href="downloads/easyssh-agent-v0.1.0-linux-x86_64.tar.gz" style="color:var(--c-accent,#34d399);font-weight:600;font-family:Consolas,monospace;font-size:13px;word-break:break-all;">easyssh-agent-v0.1.0-linux-x86_64.tar.gz</a>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;word-break:break-all;">SHA256: 55e196e9682a425356a381cee5f626360ee258ba79f8f150caf7f03f3aac9462</div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">静态单文件 + agent.example.toml + systemd 服务单元</div>
+            </td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);">🤖 Android arm64</td>
+            <td style="padding:12px 10px;">
+              <a href="downloads/easyssh-agent-v0.1.0-android-arm64.tar.gz" style="color:var(--c-accent,#34d399);font-weight:600;font-family:Consolas,monospace;font-size:13px;word-break:break-all;">easyssh-agent-v0.1.0-android-arm64.tar.gz</a>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;word-break:break-all;">SHA256: be00582d594aab6574c0c54e26fb619fa3a625d757553f0cc39b84fc942d3c7c</div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">Termux 等终端环境运行（x86_64 模拟器包见 SHA256SUMS）</div>
+            </td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);">📱 HarmonyOS arm64</td>
+            <td style="padding:12px 10px;">
+              <a href="downloads/easyssh-agent-v0.1.0-ohos-arm64.tar.gz" style="color:var(--c-accent,#34d399);font-weight:600;font-family:Consolas,monospace;font-size:13px;word-break:break-all;">easyssh-agent-v0.1.0-ohos-arm64.tar.gz</a>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;word-break:break-all;">SHA256: 84f13c2bedbaa8fbf1dc2a4a13fc5bd0284dc4ea5dad1398f70e52f3c9c55c67</div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">鸿蒙设备可执行 CLI 环境（x86_64 模拟器包见 SHA256SUMS）</div>
+            </td>
+          </tr>
+        </table>
+        <p style="color:var(--c-text-dim);font-size:13px;margin-top:12px;">SHA256 清单：<a href="downloads/SHA256SUMS">SHA256SUMS</a>。⚠️ SSH 为长连接会话，Agent 掉线 = 会话中断（无法自动恢复），请务必配置开机自启/崩溃自动拉起。</p>
+      </div>
+
       <h2 class="prose" style="margin-top:48px;"># SHA256 校验说明</h2>
       <p style="color:var(--c-text-dim);">下载完成后建议校验文件完整性。Windows PowerShell 中执行：</p>
       <div class="prose"><pre>Get-FileHash .\EasySSH-&lt;版本号&gt;-win32-x64-portable.zip -Algorithm SHA256</pre></div>
@@ -202,10 +266,13 @@
             <li><a href="https://gitee.com/easyssh/EasySSH" data-popup="repo" rel="noopener">Gitee（码云）</a></li>
             <li><a href="contributing.html">参与贡献</a></li>
             <li><a href="code-of-conduct.html">行为准则</a></li>
+            <li><a href="manual/feedback.html">问题反馈</a></li>
           </ul>
         </div>
       </div>
-      <div class="footer-bottom">
+      
+      <div class="friend-links" style="border-top:1px solid var(--border);margin-top:16px;padding-top:12px;text-align:center;color:var(--text-dim);font-size:13px;">友情链接：<a href="https://easyrdp.cn/" target="_blank" rel="noopener">EasyRDP官网</a> · <a href="https://xdownload.cn/" target="_blank" rel="noopener">XDownload官网</a></div>
+<div class="footer-bottom">
         <span>© 2026 EasySSH Contributors · 以 <a href="license.html">MIT</a> 协议开源</span>
         <span>备案号占位：粤ICP备XXXXXXXX号-X</span>
         <span class="lang-foot">🌐 <a href="en/download.html" hreflang="en">English</a></span>
