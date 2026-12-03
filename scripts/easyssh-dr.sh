@@ -9,7 +9,7 @@ set -e
 P=/root/dr-pkg/easyssh-dr
 rm -rf "\$P"; mkdir -p "\$P"
 cd /opt/dsh/workspace
-tar -czf "\$P/workspace.tar.gz" easyssh-site easyssh-gateway incoming EasySSH EasyRDP keys.php.bak-20261111 RELEASE-HANDOFF.md reqpool-mirror.json
+tar -czf "\$P/workspace.tar.gz" easyssh-site EasySSH-gateway incoming EasySSH EasyRDP keys.php.bak-20261111 RELEASE-HANDOFF.md reqpool-mirror.json
 cd /root/dr-pkg
 rm -f easyssh-dr-20261122.zip
 zip -r -q -P 'EasySSH-DR-20261122' easyssh-dr-20261122.zip easyssh-dr
