@@ -1,6 +1,6 @@
-[package]
+﻿[package]
 name = "easyssh-gateway"
-version = "5.2.11"
+version = "5.3.0"
 edition = "2021"
 description = "EasySSH 云网关：8443 回环 TLS 隧道 + 预认证 JWT + OTP + 审计 + 策略矩阵"
 license = "Apache-2.0"

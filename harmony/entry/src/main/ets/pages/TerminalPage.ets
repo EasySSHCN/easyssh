@@ -34,6 +34,8 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { mediaquery, display } from '@kit.ArkUI';
+import { fileIo } from '@kit.CoreFileKit';
+import { t, tf } from '../common/i18n';
 
 const TAG: string = 'easyssh-h2term';
 const CONNECT_TIMEOUT_MS: number = 15000;
@@ -58,6 +60,20 @@ interface SshSessionApi {
 interface GatewayTunnelApi {
   localPort: number;
   status: string;
+}
+
+/** E4 SFTP 目录条目（Rust sftpLs JSON 数组元素） */
+interface SftpItem {
+  name: string;
+  isDir: boolean;
+  size: number;
+  mtime: number;
+}
+
+/** T1 本地上传候选（filesDir/sftp 目录下的文件） */
+interface SftpLocalItem {
+  name: string;
+  size: number;
 }
 
 function gwSleep(ms: number): Promise<void> {
@@ -103,9 +119,15 @@ class NTermBridge {
   private reconnectAttempt: number = 0;       // 0=非重连路径
   private reconnecting: boolean = false;      // 防重入
   onEvent: ((kind: string, msg: string) => void) | null = null;
+  // E4 SFTP：UIAbility 上下文（下载落盘 filesDir）
+  private ctx: common.UIAbilityContext | null = null;
 
   constructor(controller: webview.WebviewController) {
     this.controller = controller;
+  }
+
+  setContext(ctx: common.UIAbilityContext): void {
+    this.ctx = ctx;
   }
 
   setTarget(host: string, port: number, user: string, pass: string, cmd64: string): void {
@@ -185,16 +207,16 @@ class NTermBridge {
     this.reconnecting = false;
     if (this.mode === 'gateway') {
       if (this.gwBase.length === 0 || this.gwToken.length === 0 || this.gwResource.length === 0) {
-        this.notifyPage('error', '网关配置缺失：地址/Token/资源 ID 需完整');
+        this.notifyPage('error', t('gw.cfgMissing'));
         return 'no-target';
       }
       this.cmdSent = false;
-      this.notifyPage('connecting', `网关隧道 ${this.gwResource}`);
+      this.notifyPage('connecting', tf('gw.tunnelConnecting', [this.gwResource]));
       this.establish();
       return 'started';
     }
     if (this.host.length === 0) {
-      this.notifyPage('error', '主机为空');
+      this.notifyPage('error', t('term.hostEmpty'));
       return 'no-target';
     }
     this.cmdSent = false;
@@ -215,7 +237,7 @@ class NTermBridge {
     } catch (e) {
       hilog.error(0, TAG, 'disconnect threw: %{public}s', (e as Error).message);
     }
-    this.notifyPage('closed', '已手动断开');
+    this.notifyPage('closed', t('common.manualClosed'));
     return 'ok';
   }
 
@@ -258,6 +280,68 @@ class NTermBridge {
     return 'pong';
   }
 
+  /* ---------- E4 SFTP（连接成功后 UI 面板调用；走同一 SshSession 开独立 sftp 子系统通道） ---------- */
+
+  /** 列远端目录：返回 JSON 文本（数组成功 / {error} 失败），不抛异常便于 UI 直接渲染 */
+  async sftpLs(path: string): Promise<string> {
+    const s = this.session;
+    if (s === null) {
+      return JSON.stringify({ error: t('sftp.notOpen') });
+    }
+    try {
+      const raw: string = await bridgeMod.sftpLs(s, path.trim());
+      return typeof raw === 'string' ? raw : JSON.stringify(raw);
+    } catch (e) {
+      return JSON.stringify({ error: (e as Error).message });
+    }
+  }
+
+  /** 下载远端文件到 <filesDir>/sftp/<name>；返回 "OK|本地路径|字节数" 或 "ERR|原因" */
+  async sftpDownload(remote: string): Promise<string> {
+    const s = this.session;
+    if (s === null) {
+      return `ERR|${t('sftp.notOpen')}`;
+    }
+    const ctx = this.ctx;
+    if (ctx === null) {
+      return 'ERR|no context';
+    }
+    const name = remote.split('/').filter((x: string) => x.length > 0).pop() ?? 'file';
+    const dir = `${ctx.filesDir}/sftp`;
+    try {
+      fileIo.mkdirSync(dir, true);
+    } catch (e) {
+      // 已存在时忽略
+    }
+    const local = `${dir}/${name}`;
+    try {
+      const n: number = await bridgeMod.sftpDownload(s, remote.trim(), local, 16 * 1024 * 1024);
+      return `OK|${local}|${n}`;
+    } catch (e) {
+      return `ERR|${(e as Error).message}`;
+    }
+  }
+
+  /** T1 上传本地 <filesDir>/sftp/<localName> 到远端 remoteFullPath（可指定远端名）；
+   *  返回 "OK|远端路径|字节数" 或 "ERR|原因"（Rust 侧 16MB 上限+分块写入） */
+  async sftpUpload(localName: string, remoteFullPath: string): Promise<string> {
+    const s = this.session;
+    if (s === null) {
+      return `ERR|${t('sftp.notOpen')}`;
+    }
+    const ctx = this.ctx;
+    if (ctx === null) {
+      return 'ERR|no context';
+    }
+    const local = `${ctx.filesDir}/sftp/${localName}`;
+    try {
+      const n: number = await bridgeMod.sftpUpload(s, remoteFullPath.trim(), local, 16 * 1024 * 1024);
+      return `OK|${remoteFullPath}|${n}`;
+    } catch (e) {
+      return `ERR|${(e as Error).message}`;
+    }
+  }
+
   /* ---------- 连接实现（直连/网关统一入口；失败交由调用方决定重连或终止） ---------- */
 
   /** 认证参数：口令模式返回密码，私钥/PPK 模式密码位空（公钥认证走 keyText） */
@@ -290,7 +374,7 @@ class NTermBridge {
           this.gwBase, this.gwToken, this.gwResource, this.gwUser, this.authPassword(),
           GW_STAGE_TIMEOUT_MS, this.authKeyText());
         hilog.info(0, TAG, 'gateway tunnel ready port=%{public}d status=%{public}s', t.localPort, t.status);
-        this.notifyPage('connecting', `隧道 :${t.localPort} 就绪 · russh 认证 ${this.gwUser}`);
+        this.notifyPage('connecting', tf('term.tunnelReady', [String(t.localPort), this.gwUser]));
         s = await bridgeMod.sshConnect('127.0.0.1', t.localPort, this.gwUser, this.authPassword(),
           CONNECT_TIMEOUT_MS, this.fingerprint, this.authKeyText(), this.keyPass);
       } else {
@@ -328,12 +412,12 @@ class NTermBridge {
       // 首次连接失败：分类呈现（HOST_KEY_MISMATCH 红字 MITM；GW token 过期引导卡）
       if (this.mode === 'gateway' && msg.startsWith('GW_AUTH_DENIED')) {
         this.fire('token-invalid', msg);
-        this.notifyPage('error-token', 'Token 已过期或无效——请到 gw-admin 重新签发后更新配置');
+        this.notifyPage('error-token', t('gw.tokenInvalidHint'));
         return false;
       }
       if (this.mode === 'gateway' && msg.startsWith('GW_OTP_REQUIRED')) {
         this.fire('otp-required', msg);
-        this.notifyPage('otp-required', '网关要求 OTP：请回配置页填写后重试');
+        this.notifyPage('otp-required', t('gw.otpRequiredShort'));
         return false;
       }
       if (!inRetry && this.mode === 'gateway'
@@ -355,7 +439,7 @@ class NTermBridge {
     let attempt = 0;
     while (attempt < GW_MAX_ATTEMPTS) {
       attempt += 1;
-      this.notifyPage('connecting', `网关连接失败，${attempt * 1000}ms 后重试（${attempt}/${GW_MAX_ATTEMPTS}）`);
+      this.notifyPage('connecting', tf('gw.retryIn', [String(attempt * 1000), String(attempt), String(GW_MAX_ATTEMPTS)]));
       await gwSleep(attempt * 1000);
       const ok = await this.establishOnce(true);
       if (ok || this.manualClosed) {
@@ -363,7 +447,7 @@ class NTermBridge {
       }
     }
     this.fire('closed', 'gateway unreachable');
-    this.notifyPage('error', `网关不可达：已重试 ${GW_MAX_ATTEMPTS}/${GW_MAX_ATTEMPTS} 次，停止重连`);
+    this.notifyPage('error', tf('gw.unreachableExhausted', [String(GW_MAX_ATTEMPTS), String(GW_MAX_ATTEMPTS)]));
     return false;
   }
 
@@ -382,11 +466,14 @@ class NTermBridge {
         this.reconnectAttempt += 1;
         const n = this.reconnectAttempt;
         const backoff = Math.min(1000 * Math.pow(2, n - 1), RECONNECT_BACKOFF_CAP_MS);
+        // T3 验收取证：退避升级时间线（attempt/退避时长逐条落 hilog）
+        hilog.info(0, TAG, 'reconnect attempt %{public}d/%{public}d backoff=%{public}dms',
+          n, RECONNECT_MAX_ATTEMPTS, backoff);
         this.notifyPage('reconnecting',
-          `连接断开（${why}）· ${Math.round(backoff / 1000)}s 后自动重连 第 ${n}/${RECONNECT_MAX_ATTEMPTS} 次`);
+          tf('term.reconnectIn', [why, String(Math.round(backoff / 1000)), String(n), String(RECONNECT_MAX_ATTEMPTS)]));
         await gwSleep(backoff);
         if (this.manualClosed) {
-          this.fire('closed', '已手动断开');
+          this.fire('closed', t('common.manualClosed'));
           return;
         }
         const ok = await this.establishOnce(false);
@@ -394,12 +481,14 @@ class NTermBridge {
           return; // s:open → reopened 提示（onTsfn）
         }
         if (this.manualClosed) {
-          this.fire('closed', '已手动断开');
+          this.fire('closed', t('common.manualClosed'));
           return;
         }
       }
-      this.fire('closed', `自动重连失败（已试 ${RECONNECT_MAX_ATTEMPTS} 次）：${why}`);
-      this.notifyPage('closed', `自动重连失败（已试 ${RECONNECT_MAX_ATTEMPTS} 次）：${why}`);
+      this.fire('closed', tf('term.reconnectFailed', [String(RECONNECT_MAX_ATTEMPTS), why]));
+      // T3：5 次退避耗尽 → 停止重连 + 红字提示（状态条红；xterm 已由 closed reset）
+      this.notifyPage('error',
+        tf('term.reconnectFailed', [String(RECONNECT_MAX_ATTEMPTS), why]) + t('term.reconnectManualHint'));
     } finally {
       this.reconnecting = false;
     }
@@ -432,7 +521,7 @@ class NTermBridge {
         // 手动断开：disconnect() 传 'user'（Rust 原样回显），notifyPage 已通知 xterm reset，
         // 此处仅回推宿主更新状态条，避免第二条「已断开」横幅（2.2 去重实测缺陷修复）
         if (this.onEvent !== null) {
-          this.onEvent('closed', '已手动断开');
+          this.onEvent('closed', t('common.manualClosed'));
         }
         hilog.info(0, TAG, 'closed: manual');
         return;
@@ -551,11 +640,22 @@ struct TerminalPage {
   @State gwResource: string = 'ssh-la01';
   @State gwUser: string = 'hmtest';
   @State gwPass: string = 'HmTest2026!';
-  @State statusText: string = '待连接（H2 直连模式）';
+  @State statusText: string = t('term.readyDirect');
   @State statusError: boolean = false;
   @State statusWarn: boolean = false;
   @State connected: boolean = false;
   @State busy: boolean = false;
+  // E4 SFTP 面板（connected 时显示）
+  @State sftpPath: string = '/etc';
+  @State sftpItems: SftpItem[] = [];
+  @State sftpTotal: number = 0;
+  @State sftpStatus: string = '';
+  @State sftpBusy: boolean = false;
+  private sftpAuto: boolean = false; // E4 --ps termSftpAuto：open 后自动 ls + 下载 hostname
+  // T1 本地上传面板 + --ps termSftpUploadAuto 自动验收链（下载 → 上传 → 服务端比对）
+  @State sftpLocalItems: SftpLocalItem[] = [];
+  @State sftpLocalListed: boolean = false;
+  private sftpUploadAuto: boolean = false;
   // 横屏断点：orientation landscape → 网关表单两列网格；直连表单本就横排不变
   @State isLandscape: boolean = false;
   private mqListener: mediaquery.MediaQueryListener | null = null;
@@ -564,6 +664,7 @@ struct TerminalPage {
 
   aboutToAppear(): void {
     this.initBreakpoint();
+    this.bridge.setContext(getContext(this) as common.UIAbilityContext);
     // --ps 注入覆盖（EntryAbility 写入 AppStorage）
     const th = AppStorage.get<string>('termHost');
     if (th && th.length > 0) { this.host = th; }
@@ -590,8 +691,17 @@ struct TerminalPage {
     const tm = AppStorage.get<string>('termMode');
     if (tm === 'gateway') {
       this.mode = 'gateway';
-      this.statusText = '待连接（H2 网关隧道模式）';
+      this.statusText = t('term.readyGateway');
+      // E1：网关模式下 --ps termUser 同时预填网关 SSH 用户（后端账号与直连账号可不同）
+      const tu2 = AppStorage.get<string>('termUser');
+      if (tu2 && tu2.length > 0) { this.gwUser = tu2; }
     }
+    // E4：--ps termSftpAuto 1 → shell 就绪后自动 sftpLs(sftpPath) 并自动下载 hostname（验收自动化路径）
+    const tsa = AppStorage.get<string>('termSftpAuto');
+    this.sftpAuto = tsa === '1';
+    // T1：--ps termSftpUploadAuto 1 → open 后自动 /tmp 列目录 → 下载 1KB 测试文件 → 上传为 /tmp/hmtest-upload-test
+    const tsu = AppStorage.get<string>('termSftpUploadAuto');
+    this.sftpUploadAuto = tsu === '1';
     // 网关参数预填：ConfigPage 保存过的 preferences 优先
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
@@ -605,7 +715,7 @@ struct TerminalPage {
       // H3 known_hosts：显示当前目标已存指纹提示
       const khKey = this.mode === 'gateway' ? `kh.gw.${this.gwResource}` : `kh.${this.host}:${parseInt(this.portText) || 22}`;
       const savedFp = prefs.getSync(khKey, '') as string;
-      this.fpHint = savedFp.length > 0 ? `known_hosts 已存：${savedFp}` : 'known_hosts 无记录：首次连接将采集并信任';
+      this.fpHint = savedFp.length > 0 ? tf('kh.saved', [savedFp]) : t('kh.noneFirst');
     } catch (e) {
       hilog.warn(0, TAG, 'gw prefs prefill failed: %{public}s', (e as Error).message);
     }
@@ -626,12 +736,34 @@ struct TerminalPage {
           const prefs = preferences.getPreferencesSync(ctx, { name: PREF_NAME });
           const fp = this.bridge.captureFingerprint(prefs);
           if (fp.length > 0) {
-            this.fpHint = `known_hosts 已存：${fp}`;
+            this.fpHint = tf('kh.saved', [fp]);
             this.bridge.emitInfo('kh-trust', fp);
             hilog.info(0, TAG, 'known_hosts captured: %{public}s', fp);
           }
         } catch (e) {
           hilog.warn(0, TAG, 'kh capture failed: %{public}s', (e as Error).message);
+        }
+        // E4 验收自动化：open 后 2s（等注入命令完成）自动列目录 + 下载 hostname
+        if (this.sftpAuto) {
+          setTimeout(() => {
+            this.onSftpLs();
+            setTimeout(() => {
+              this.onSftpDownload('hostname');
+            }, 2500);
+          }, 2000);
+        }
+        // T1 验收自动化：open 后 4s 列 /tmp → 7s 下载 hm-upload-src-1024.bin → 10s 上传为 /tmp/hmtest-upload-test
+        if (this.sftpUploadAuto) {
+          setTimeout(() => {
+            this.sftpPath = '/tmp';
+            this.onSftpLs();
+            setTimeout(() => {
+              this.onSftpDownload('hm-upload-src-1024.bin');
+              setTimeout(() => {
+                this.onSftpUploadTo('hm-upload-src-1024.bin', '/tmp/hmtest-upload-test');
+              }, 3000);
+            }, 3000);
+          }, 4000);
         }
       }
       this.applyStatus(kind, msg);
@@ -729,15 +861,15 @@ struct TerminalPage {
       this.connected = false;
       this.statusError = false;
       this.statusWarn = false;
-      this.statusText = `连接中 ${msg} …`;
+      this.statusText = tf('term.connecting', [msg]);
     } else if (kind === 'open') {
       this.busy = false;
       this.connected = true;
       this.statusError = false;
       this.statusWarn = false;
       this.statusText = this.mode === 'gateway'
-        ? `已连接 · 网关隧道 ${this.gwResource} · shell 就绪`
-        : '已连接 · shell 就绪';
+        ? tf('term.connectedGw', [this.gwResource])
+        : t('term.connectedDirect');
     } else if (kind === 'reconnecting') {
       this.busy = true;
       this.connected = false;
@@ -749,24 +881,24 @@ struct TerminalPage {
       this.connected = false;
       this.statusError = false;
       this.statusWarn = true;
-      this.statusText = `重连尝试失败（继续退避）：${msg}`;
+      this.statusText = tf('term.reconnectAttemptFail', [msg]);
     } else if (kind === 'reopened') {
       this.busy = false;
       this.connected = true;
       this.statusError = false;
       this.statusWarn = false;
-      this.statusText = `已重连（第 ${msg} 次）· shell 已重建`;
+      this.statusText = tf('term.reconnected', [msg]);
     } else if (kind === 'closed') {
       this.busy = false;
       this.connected = false;
       this.statusError = false;
       this.statusWarn = false;
-      this.statusText = `已断开${msg.length > 0 ? '：' + msg : ''}`;
+      this.statusText = msg.length > 0 ? tf('term.disconnectedWhy', [msg]) : t('term.disconnected');
     } else if (kind === 'error-token' || kind === 'token-invalid') {
       this.busy = false;
       this.connected = false;
       this.statusError = true;
-      this.statusText = msg.length > 0 ? msg : 'Token 已过期或无效——请到 gw-admin 重新签发后更新配置';
+      this.statusText = msg.length > 0 ? msg : t('gw.tokenInvalidHint');
     } else if (kind === 'otp-required') {
       this.busy = false;
       this.connected = false;
@@ -776,7 +908,7 @@ struct TerminalPage {
       this.busy = false;
       this.connected = false;
       this.statusError = true;
-      this.statusText = `错误：${msg}`;
+      this.statusText = tf('term.error', [msg]);
     }
   }
 
@@ -799,13 +931,141 @@ struct TerminalPage {
       if (txt !== undefined && txt !== null && txt.trim().length > 0) {
         this.keyText = txt.trim();
         const kind = this.keyText.includes('PuTTY-User-Key-File') ? 'PPK' : 'OpenSSH';
-        this.fpHint = `✔ 已从剪贴板填入密钥（${this.keyText.length} 字符，识别为 ${kind}）`;
+        this.fpHint = tf('term.pastedKey', [String(this.keyText.length), kind]);
       } else {
-        this.fpHint = '✘ 剪贴板为空或非文本';
+        this.fpHint = t('common.clipEmpty');
       }
     } catch (e) {
-      this.fpHint = `✘ 读剪贴板失败: ${(e as Error).message}`;
+      this.fpHint = tf('common.clipReadFail', [(e as Error).message]);
     }
+  }
+
+  /* ---------- E4 SFTP 面板动作 ---------- */
+
+  private onSftpLs(): void {
+    if (this.sftpBusy) {
+      return;
+    }
+    this.sftpBusy = true;
+    this.sftpStatus = t('sftp.loading');
+    hilog.info(0, TAG, 'sftp ls begin path=%{public}s', this.sftpPath);
+    this.bridge.sftpLs(this.sftpPath).then((raw: string) => {
+      this.sftpBusy = false;
+      let v: object = JSON.parse(raw) as object;
+      if (Array.isArray(v)) {
+        const items = v as SftpItem[];
+        this.sftpItems = items;
+        this.sftpTotal = items.length;
+        this.sftpStatus = `✔ ${this.sftpPath} · ${items.length}`;
+        this.statusText = tf('sftp.lsOkStatus', [this.sftpPath, String(items.length)]);
+        hilog.info(0, TAG, 'sftp ls ok items=%{public}d', items.length);
+      } else {
+        const err = (v as Record<string, string>)['error'] ?? raw;
+        this.sftpItems = [];
+        this.sftpTotal = 0;
+        this.sftpStatus = `✘ ${err}`;
+        hilog.error(0, TAG, 'sftp ls fail: %{public}s', err);
+      }
+    }).catch((e: Error) => {
+      this.sftpBusy = false;
+      this.sftpStatus = `✘ ${(e as Error).message}`;
+      hilog.error(0, TAG, 'sftp ls throw: %{public}s', (e as Error).message);
+    });
+  }
+
+  private onSftpDownload(name: string): void {
+    if (this.sftpBusy) {
+      // E4 自动验收链：ls 尚未完成时延迟重试（避免静默丢弃下载）
+      setTimeout(() => { this.onSftpDownload(name); }, 1500);
+      return;
+    }
+    this.sftpBusy = true;
+    const base = this.sftpPath.endsWith('/') ? this.sftpPath : `${this.sftpPath}/`;
+    const remote = `${base}${name}`;
+    this.sftpStatus = `… ${name}`;
+    hilog.info(0, TAG, 'sftp dl begin %{public}s', remote);
+    this.bridge.sftpDownload(remote).then((r: string) => {
+      this.sftpBusy = false;
+      if (r.startsWith('OK|')) {
+        const parts = r.split('|');
+        this.sftpStatus = `✔ ${t('sftp.done')} ${parts[2]}B · ${t('sftp.savedTo')} ${parts[1]}`;
+        this.statusText = `SFTP ✔ ${name} ${parts[2]}B → files/sftp/${name}`;
+        hilog.info(0, TAG, 'sftp downloaded %{public}s -> %{public}s (%{public}sB)', remote, parts[1], parts[2]);
+      } else {
+        this.sftpStatus = `✘ ${t('sftp.fail')}: ${r.substring(4)}`;
+        hilog.error(0, TAG, 'sftp dl fail: %{public}s', r.substring(4));
+      }
+    }).catch((e: Error) => {
+      this.sftpBusy = false;
+      this.sftpStatus = `✘ ${t('sftp.fail')}: ${(e as Error).message}`;
+      hilog.error(0, TAG, 'sftp dl throw: %{public}s', (e as Error).message);
+    });
+  }
+
+  /** T1：列本地 <filesDir>/sftp 下的文件（上传候选；上传目标=远端当前路径框） */
+  private onSftpLocalList(): void {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const dir = `${ctx.filesDir}/sftp`;
+      fileIo.mkdirSync(dir, true);
+      const names: string[] = fileIo.listFileSync(dir);
+      const items: SftpLocalItem[] = [];
+      for (const n of names) {
+        try {
+          const st = fileIo.statSync(`${dir}/${n}`);
+          if (!st.isDirectory()) {
+            items.push({ name: n, size: st.size });
+          }
+        } catch (e) {
+          // 单个 stat 失败跳过
+        }
+      }
+      items.sort((a: SftpLocalItem, b: SftpLocalItem) => a.name.localeCompare(b.name));
+      this.sftpLocalItems = items;
+      this.sftpLocalListed = true;
+      hilog.info(0, TAG, 'sftp local list: %{public}d file(s)', items.length);
+    } catch (e) {
+      this.sftpStatus = `✘ ${(e as Error).message}`;
+      hilog.error(0, TAG, 'sftp local list fail: %{public}s', (e as Error).message);
+    }
+  }
+
+  /** T1：上传本地文件到远端当前路径（remote 名 = 本地名） */
+  private onSftpUpload(name: string): void {
+    const base = this.sftpPath.endsWith('/') ? this.sftpPath : `${this.sftpPath}/`;
+    this.doSftpUpload(name, `${base}${name}`);
+  }
+
+  /** T1 自动验收链：指定远端全路径上传（远端名可与本地名不同） */
+  private onSftpUploadTo(name: string, remoteFullPath: string): void {
+    this.doSftpUpload(name, remoteFullPath);
+  }
+
+  private doSftpUpload(name: string, remote: string): void {
+    if (this.sftpBusy) {
+      // 自动验收链：busy 时延迟重试（与下载链一致，避免静默丢弃）
+      setTimeout(() => { this.doSftpUpload(name, remote); }, 1500);
+      return;
+    }
+    this.sftpBusy = true;
+    this.sftpStatus = `… ${name} ↑`;
+    hilog.info(0, TAG, 'sftp up begin %{public}s -> %{public}s', name, remote);
+    this.bridge.sftpUpload(name, remote).then((r: string) => {
+      this.sftpBusy = false;
+      if (r.startsWith('OK|')) {
+        const parts = r.split('|');
+        this.sftpStatus = `✔ ${t('sftp.uploadDone')} ${parts[2]}B → ${parts[1]}`;
+        this.statusText = `SFTP ✔ ${name} ${parts[2]}B → ${remote}`;
+        hilog.info(0, TAG, 'sftp uploaded %{public}s -> %{public}s (%{public}sB)', name, remote, parts[2]);
+      } else {
+        this.sftpStatus = `✘ ${t('sftp.fail')}: ${r.substring(4)}`;
+        hilog.error(0, TAG, 'sftp up fail: %{public}s', r.substring(4));
+      }
+    }).catch((e: Error) => {
+      this.sftpBusy = false;
+      this.sftpStatus = `✘ ${t('sftp.fail')}: ${(e as Error).message}`;
+      hilog.error(0, TAG, 'sftp up throw: %{public}s', (e as Error).message);
+    });
   }
 
   @Builder
@@ -829,25 +1089,25 @@ struct TerminalPage {
         Column() {
       // ---- 连接方式（2.3） ----
       Row({ space: 6 }) {
-        Text('连接方式').fontSize(12).fontColor('#8aa0b4').width(58)
-        Button('直连')
+        Text(t('term.connMode')).fontSize(12).fontColor('#8aa0b4').width(58)
+        Button(t('term.direct'))
           .fontSize(12).height(28).layoutWeight(1)
           .backgroundColor(this.mode === 'direct' ? '#123528' : '#101922')
           .borderColor(this.mode === 'direct' ? '#1d5c41' : '#22303d').borderWidth(1)
           .fontColor(this.mode === 'direct' ? '#34d399' : '#8aa0b4')
           .onClick(() => {
             this.mode = 'direct';
-            this.statusText = '待连接（H2 直连模式）';
+            this.statusText = t('term.readyDirect');
             this.statusError = false;
           })
-        Button('网关隧道')
+        Button(t('term.gatewayTunnel'))
           .fontSize(12).height(28).layoutWeight(1)
           .backgroundColor(this.mode === 'gateway' ? '#123528' : '#101922')
           .borderColor(this.mode === 'gateway' ? '#1d5c41' : '#22303d').borderWidth(1)
           .fontColor(this.mode === 'gateway' ? '#34d399' : '#8aa0b4')
           .onClick(() => {
             this.mode = 'gateway';
-            this.statusText = '待连接（H2 网关隧道模式）';
+            this.statusText = t('term.readyGateway');
             this.statusError = false;
           })
       }
@@ -855,14 +1115,14 @@ struct TerminalPage {
 
       // ---- H3 认证方式（三选：口令 / 私钥 / PPK；直连与网关共用） ----
       Row({ space: 6 }) {
-        Text('认证方式').fontSize(12).fontColor('#8aa0b4').width(58)
-        Button('口令')
+        Text(t('common.authMethod')).fontSize(12).fontColor('#8aa0b4').width(58)
+        Button(t('term.password'))
           .fontSize(12).height(28).layoutWeight(1)
           .backgroundColor(this.authMode === 'password' ? '#123528' : '#101922')
           .borderColor(this.authMode === 'password' ? '#1d5c41' : '#22303d').borderWidth(1)
           .fontColor(this.authMode === 'password' ? '#34d399' : '#8aa0b4')
           .onClick(() => { this.authMode = 'password'; })
-        Button('私钥')
+        Button(t('term.privateKey'))
           .fontSize(12).height(28).layoutWeight(1)
           .backgroundColor(this.authMode === 'key' ? '#123528' : '#101922')
           .borderColor(this.authMode === 'key' ? '#1d5c41' : '#22303d').borderWidth(1)
@@ -880,11 +1140,11 @@ struct TerminalPage {
 
       if (this.mode === 'direct') {
         Row({ space: 6 }) {
-          Text('主机').fontSize(12).fontColor('#8aa0b4').width(34)
+          Text(t('term.host')).fontSize(12).fontColor('#8aa0b4').width(34)
           TextInput({ text: this.host })
             .fontSize(13).height(34).layoutWeight(1)
             .onChange((v: string) => { this.host = v; })
-          Text('端口').fontSize(12).fontColor('#8aa0b4').width(34).margin({ left: 6 })
+          Text(t('term.port')).fontSize(12).fontColor('#8aa0b4').width(34).margin({ left: 6 })
           TextInput({ text: this.portText })
             .fontSize(13).height(34).width(64)
             .type(InputType.NUMBER_DECIMAL)
@@ -894,19 +1154,19 @@ struct TerminalPage {
         .margin({ top: 6 })
 
         Row({ space: 6 }) {
-          Text('用户').fontSize(12).fontColor('#8aa0b4').width(34)
+          Text(t('term.user')).fontSize(12).fontColor('#8aa0b4').width(34)
           TextInput({ text: this.user })
             .fontSize(13).height(34).layoutWeight(1)
             .onChange((v: string) => { this.user = v; })
           if (this.authMode === 'password') {
-            Text('密码').fontSize(12).fontColor('#8aa0b4').width(34).margin({ left: 6 })
+            Text(t('term.passLabel')).fontSize(12).fontColor('#8aa0b4').width(34).margin({ left: 6 })
             TextInput({ text: this.pass })
               .fontSize(13).height(34).width(120)
               .type(InputType.Password)
               .onChange((v: string) => { this.pass = v; })
           } else {
-            Text('口令短语').fontSize(12).fontColor('#8aa0b4').width(52).margin({ left: 6 })
-            TextInput({ text: this.keyPass, placeholder: '可选' })
+            Text(t('term.passphrase')).fontSize(12).fontColor('#8aa0b4').width(52).margin({ left: 6 })
+            TextInput({ text: this.keyPass, placeholder: t('common.optional') })
               .fontSize(13).height(34).width(102)
               .type(InputType.Password)
               .onChange((v: string) => { this.keyPass = v; })
@@ -916,15 +1176,15 @@ struct TerminalPage {
         .margin({ top: 6 })
 
         if (this.authMode !== 'password') {
-          // H3 私钥/PPK 粘贴框
+          // H3/T2 私钥/PPK 粘贴框（PPK v2/v3 支持口令加密——passphrase 由上方口令短语框输入）
           TextArea({ text: this.keyText,
-            placeholder: this.authMode === 'ppk' ? '粘贴 PuTTY PPK（v2/v3 未加密）内容' : '粘贴 OpenSSH 私钥（ed25519/rsa）' })
+            placeholder: this.authMode === 'ppk' ? t('term.pastePpkPh') : t('term.pasteOpensshPh') })
             .fontSize(11).height(56).layoutWeight(1)
             .onChange((v: string) => { this.keyText = v; })
             .backgroundColor('#101922').borderColor('#22303d').fontColor('#c8d6e2')
             .width('100%')
             .margin({ top: 6 })
-          Button(`从剪贴板粘贴${this.authMode === 'ppk' ? ' PPK' : '私钥'}`)
+          Button(tf('term.pasteClipKey', [this.authMode === 'ppk' ? 'PPK' : t('term.privateKey')]))
             .fontSize(11).height(26).width('100%')
             .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
             .fontColor('#34d399')
@@ -934,8 +1194,8 @@ struct TerminalPage {
 
         // H3 known_hosts：主机指纹（可选，留空=首次采集并信任）
         Row({ space: 6 }) {
-          Text('指纹').fontSize(12).fontColor('#8aa0b4').width(34)
-          TextInput({ text: this.fpText, placeholder: 'SHA256:…（留空=首次采集并信任）' })
+          Text(t('term.fingerprint')).fontSize(12).fontColor('#8aa0b4').width(34)
+          TextInput({ text: this.fpText, placeholder: t('term.fpPlaceholder') })
             .fontSize(11).height(30).layoutWeight(1)
             .onChange((v: string) => { this.fpText = v; })
         }
@@ -949,19 +1209,19 @@ struct TerminalPage {
           // 横屏：网关表单两列网格（Row 双 Column layoutWeight(1)），压缩纵向占高给 xterm
           Row({ space: 14 }) {
             Column() {
-              this.gwField('网关地址', this.gwBase, false, (v: string) => { this.gwBase = v; })
+              this.gwField(t('gw.baseLabel'), this.gwBase, false, (v: string) => { this.gwBase = v; })
               this.gwField('Token', this.gwToken, true, (v: string) => { this.gwToken = v; })
-              this.gwField('资源 ID', this.gwResource, false, (v: string) => { this.gwResource = v; })
+              this.gwField(t('cfg.resourceLabelFull'), this.gwResource, false, (v: string) => { this.gwResource = v; })
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
             Column() {
-              this.gwField('SSH 用户', this.gwUser, false, (v: string) => { this.gwUser = v; })
+              this.gwField(t('term.sshUser'), this.gwUser, false, (v: string) => { this.gwUser = v; })
               if (this.authMode === 'password') {
-                this.gwField('SSH 密码', this.gwPass, true, (v: string) => { this.gwPass = v; })
+                this.gwField(t('term.sshPass'), this.gwPass, true, (v: string) => { this.gwPass = v; })
               } else {
-                this.gwField('口令短语', this.keyPass, true, (v: string) => { this.keyPass = v; })
+                this.gwField(t('term.passphrase'), this.keyPass, true, (v: string) => { this.keyPass = v; })
               }
             }
             .alignItems(HorizontalAlign.Start)
@@ -970,32 +1230,125 @@ struct TerminalPage {
           .width('100%')
           .alignItems(VerticalAlign.Top)
         } else {
-          this.gwField('网关地址', this.gwBase, false, (v: string) => { this.gwBase = v; })
+          this.gwField(t('gw.baseLabel'), this.gwBase, false, (v: string) => { this.gwBase = v; })
           this.gwField('Token', this.gwToken, true, (v: string) => { this.gwToken = v; })
-          this.gwField('资源 ID', this.gwResource, false, (v: string) => { this.gwResource = v; })
-          this.gwField('SSH 用户', this.gwUser, false, (v: string) => { this.gwUser = v; })
+          this.gwField(t('cfg.resourceLabelFull'), this.gwResource, false, (v: string) => { this.gwResource = v; })
+          this.gwField(t('term.sshUser'), this.gwUser, false, (v: string) => { this.gwUser = v; })
           if (this.authMode === 'password') {
-            this.gwField('SSH 密码', this.gwPass, true, (v: string) => { this.gwPass = v; })
+            this.gwField(t('term.sshPass'), this.gwPass, true, (v: string) => { this.gwPass = v; })
           } else {
-            this.gwField('口令短语', this.keyPass, true, (v: string) => { this.keyPass = v; })
+            this.gwField(t('term.passphrase'), this.keyPass, true, (v: string) => { this.keyPass = v; })
           }
         }
         if (this.authMode !== 'password') {
-          // H3 网关模式同样支持私钥/PPK（sshKey 参数直通 russh）
+          // H3/T2 网关模式同样支持私钥/PPK（sshKey 参数直通 russh；PPK 支持口令加密）
           TextArea({ text: this.keyText,
-            placeholder: this.authMode === 'ppk' ? '粘贴 PuTTY PPK（v2/v3 未加密）内容' : '粘贴 OpenSSH 私钥（ed25519/rsa）' })
+            placeholder: this.authMode === 'ppk' ? t('term.pastePpkPh') : t('term.pasteOpensshPh') })
             .fontSize(11).height(52).layoutWeight(1)
             .onChange((v: string) => { this.keyText = v; })
             .backgroundColor('#101922').borderColor('#22303d').fontColor('#c8d6e2')
             .width('100%')
             .margin({ top: 6 })
-          Button(`从剪贴板粘贴${this.authMode === 'ppk' ? ' PPK' : '私钥'}`)
+          Button(tf('term.pasteClipKey', [this.authMode === 'ppk' ? 'PPK' : t('term.privateKey')]))
             .fontSize(11).height(26).width('100%')
             .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
             .fontColor('#34d399')
             .margin({ top: 4 })
             .onClick(() => { this.pasteKey(); })
         }
+      }
+
+      // ---- E4 SFTP 面板（连接成功后可用；直连/网关共用同一会话） ----
+      if (this.connected) {
+        Column() {
+          Row({ space: 6 }) {
+            Text(t('sftp.title')).fontSize(12).fontColor('#34d399').width(58)
+            TextInput({ text: this.sftpPath, placeholder: t('sftp.pathPlaceholder') })
+              .fontSize(12).height(30).layoutWeight(1)
+              .onChange((v: string) => { this.sftpPath = v; })
+            Button(t('sftp.ls'))
+              .fontSize(11).height(28)
+              .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+              .fontColor('#34d399')
+              .enabled(!this.sftpBusy)
+              .onClick(() => { this.onSftpLs(); })
+          }
+          .width('100%')
+          .margin({ top: 8 })
+
+          if (this.sftpStatus.length > 0) {
+            Text(this.sftpStatus)
+              .fontSize(10)
+              .fontColor(this.sftpStatus.startsWith('✔') ? '#34d399'
+                : (this.sftpStatus.startsWith('…') ? '#fbbf24' : '#f87171'))
+              .width('100%').margin({ top: 2 }).maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+
+          ForEach(this.sftpItems.slice(0, 50), (it: SftpItem) => {
+            Row({ space: 6 }) {
+              Text(it.isDir ? 'DIR' : '   ').fontSize(10).fontColor('#5f7382').width(30)
+              Text(it.name).fontSize(11).fontColor('#c8d6e2').layoutWeight(1)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(it.isDir ? '' : `${it.size}B`).fontSize(10).fontColor('#5f7382').width(56).textAlign(TextAlign.End)
+              if (!it.isDir) {
+                Button(t('sftp.download'))
+                  .fontSize(10).height(24)
+                  .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+                  .fontColor('#34d399')
+                  .enabled(!this.sftpBusy)
+                  .onClick(() => { this.onSftpDownload(it.name); })
+              }
+            }
+            .width('100%')
+            .margin({ top: 2 })
+          }, (it: SftpItem) => `${it.name}:${it.size}`)
+
+          if (this.sftpItems.length === 0 && this.sftpStatus.length === 0) {
+            Text(t('sftp.empty')).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 4 })
+          }
+          if (this.sftpTotal > 50) {
+            Text(`… +${this.sftpTotal - 50}`).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 2 })
+          }
+
+          // ---- T1 本地上传（files/sftp 目录文件 → 远端当前路径） ----
+          Row({ space: 6 }) {
+            Text(t('sftp.localTitle')).fontSize(11).fontColor('#fbbf24').width(58)
+            Button(t('sftp.localList'))
+              .fontSize(10).height(24)
+              .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+              .fontColor('#fbbf24')
+              .enabled(!this.sftpBusy)
+              .onClick(() => { this.onSftpLocalList(); })
+            Text(`${this.sftpLocalItems.length}`).fontSize(10).fontColor('#5f7382')
+          }
+          .width('100%')
+          .margin({ top: 4 })
+
+          ForEach(this.sftpLocalItems.slice(0, 20), (it: SftpLocalItem) => {
+            Row({ space: 6 }) {
+              Text('LOC').fontSize(10).fontColor('#fbbf24').width(30)
+              Text(it.name).fontSize(11).fontColor('#c8d6e2').layoutWeight(1)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(`${it.size}B`).fontSize(10).fontColor('#5f7382').width(56).textAlign(TextAlign.End)
+              Button(t('sftp.upload'))
+                .fontSize(10).height(24)
+                .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+                .fontColor('#fbbf24')
+                .enabled(!this.sftpBusy)
+                .onClick(() => { this.onSftpUpload(it.name); })
+            }
+            .width('100%')
+            .margin({ top: 2 })
+          }, (it: SftpLocalItem) => `loc:${it.name}:${it.size}`)
+
+          if (this.sftpLocalListed && this.sftpLocalItems.length === 0) {
+            Text(t('sftp.noLocal')).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 2 })
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .constraintSize({ minWidth: '100%' })
       }
 
       }
@@ -1018,7 +1371,7 @@ struct TerminalPage {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Button(this.connected ? '断开' : '连接')
+        Button(this.connected ? t('common.disconnect') : t('common.connect'))
           .fontSize(12).height(30)
           .backgroundColor(this.connected ? '#101922' : '#123528')
           .borderColor(this.connected ? '#22303d' : '#1d5c41')

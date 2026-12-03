@@ -8,6 +8,7 @@
 
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { t, tf } from '../common/i18n';
 
 export interface GatewayBase {
   scheme: string;
@@ -96,21 +97,21 @@ export class GatewayApi {
 
   static hintFor(kind: string): string {
     if (kind === 'GATEWAY_OTP_REQUIRED') {
-      return '网关要求 OTP 二次认证：请填写 6 位动态码后重试';
+      return t('gw.otpRequiredFull');
     }
     if (kind === 'GATEWAY_AUTH_PLACEHOLDER_DENIED') {
-      return '账号密码登录未开放：生产网关请在官网服务台 gw-admin 签发 Token，认证方式选 Token (JWT)';
+      return t('gw.hintAuthPlaceholderDenied');
     }
     if (kind === 'GATEWAY_AUTH_FAILED') {
-      return '认证失败：请检查 Token 或账号密码（HTTP 401/403）';
+      return t('gw.hintAuthFailed');
     }
     if (kind === 'GATEWAY_RESOURCE_NOT_FOUND') {
-      return '资源不存在：请确认资源 ID 与网关侧注册一致（HTTP 404）';
+      return t('gw.hintResourceNotFound');
     }
     if (kind === 'GATEWAY_UNREACHABLE') {
-      return '网关连接失败：请检查网关地址/端口/网络';
+      return t('gw.hintUnreachable');
     }
-    return '网关未知错误：请查看网关服务端日志';
+    return t('gw.hintUnknown');
   }
 
   /** POST /api/auth/login（对齐 gateway.rs login_body 与 classify_login_failure） */
@@ -118,7 +119,7 @@ export class GatewayApi {
     username: string, password: string, resourceId: string, otp: string): Promise<LoginOutcome> {
     const gb = GatewayApi.parseBase(base);
     if (gb === null) {
-      const bad: LoginOutcome = { ok: false, jwt: '', errKind: 'GATEWAY_UNREACHABLE', message: GatewayApi.hintFor('GATEWAY_UNREACHABLE') + '（地址无效）' };
+      const bad: LoginOutcome = { ok: false, jwt: '', errKind: 'GATEWAY_UNREACHABLE', message: GatewayApi.hintFor('GATEWAY_UNREACHABLE') + t('gw.invalidAddrSuffix') };
       return bad;
     }
     const bodyObj: Record<string, string> = {};
@@ -164,11 +165,11 @@ export class GatewayApi {
         const tok = v.token === undefined ? '' : v.token;
         if (tok.length > 0) {
           const ein = v.expires_in === undefined ? 0 : v.expires_in;
-          const okMsg = ein > 0 ? `登录成功：短期 JWT 有效 ${ein}s` : '登录成功';
+          const okMsg = ein > 0 ? tf('gw.loginOkTtl', [String(ein)]) : t('gw.loginOk');
           const good: LoginOutcome = { ok: true, jwt: tok, errKind: '', message: okMsg };
           return good;
         }
-        const miss: LoginOutcome = { ok: false, jwt: '', errKind: 'GATEWAY_UNKNOWN', message: '登录响应缺少 token 字段' };
+        const miss: LoginOutcome = { ok: false, jwt: '', errKind: 'GATEWAY_UNKNOWN', message: t('gw.loginNoTokenField') };
         return miss;
       }
       let vcode = '';
@@ -207,7 +208,7 @@ export class GatewayApi {
   static async listResources(base: string, jwt: string): Promise<ResourceItem[]> {
     const gb = GatewayApi.parseBase(base);
     if (gb === null) {
-      throw new Error('网关地址无效');
+      throw new Error(t('gw.invalidAddr'));
     }
     const url = `${GatewayApi.baseUrl(gb)}/api/resources`;
     let hreq: http.HttpRequest | null = null;
@@ -230,7 +231,7 @@ export class GatewayApi {
         txt = '';
       }
       if (resp.responseCode !== 200) {
-        throw new Error(`资源列表请求失败（HTTP ${resp.responseCode}）`);
+        throw new Error(tf('gw.resListHttp', [String(resp.responseCode)]));
       }
       const v = JSON.parse(txt) as ResourceListBody;
       const out: ResourceItem[] = [];
@@ -245,7 +246,7 @@ export class GatewayApi {
       return out;
     } catch (e) {
       const msg = (e as BusinessError).message;
-      throw new Error(`资源列表拉取失败: ${msg}`);
+      throw new Error(tf('gw.resListFail', [msg]));
     } finally {
       if (hreq !== null) {
         hreq.destroy();

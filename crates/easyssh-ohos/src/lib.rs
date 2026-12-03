@@ -345,7 +345,8 @@ pub async fn ssh_connect(
             .filter(|p| !p.is_empty())
             .map(str::to_string);
         let kp = if ppk::looks_like_ppk(&kt) {
-            ppk::parse_to_keypair(&kt)
+            // 加密 PPK（v2/v3 aes256-cbc）：keyPassphrase 作为解密口令传入
+            ppk::parse_to_keypair(&kt, pass.as_deref())
         } else {
             russh_keys::decode_secret_key(&kt, pass.as_deref())
                 .map_err(|e| format!("KEY_DECODE|私钥解析失败: {e}"))
@@ -622,4 +623,215 @@ impl SshSession {
 enum SessionEvent {
     Msg(Option<ChannelMsg>),
     Cmd(Option<SessionCmd>),
+}
+
+// ============================================================================
+// E4 SFTP：复用会话 Handle 开独立通道 + request_subsystem("sftp") +
+// russh-sftp 2.x SftpSession（桌面版 src-tauri/src/sftp.rs 同栈同用法）。
+// - sftpLs(path)：列目录 → JSON 数组字符串 [{name,isDir,size,mtime}]（目录优先+按名排序）
+// - sftpDownload(remote, local, maxBytes)：远端文件流式读出 → std::fs::write 落地
+//   ArkTS filesDir（验收经 hdc file recv 拉回比对），返回写入字节数
+// 线程模型：async napi 方法跑 napi-ohos 内置 tokio_rt；handle 锁跨 await 持有
+// （tokio Mutex guard Send），SFTP 进行中 disconnect 会等待锁——操作有界（timeout）。
+// ============================================================================
+
+use russh_sftp::client::SftpSession;
+
+const SFTP_STAGE_TIMEOUT: Duration = Duration::from_secs(15);
+const SFTP_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const SFTP_READ_CHUNK: usize = 64 * 1024;
+const SFTP_DEFAULT_MAX: u64 = 16 * 1024 * 1024; // 16MB 上限（移动端内存安全）
+
+impl SshSession {
+    /// 为本会话打开独立 SFTP 子系统通道（handle 锁内完成开通道三步）。
+    /// 注意：napi_derive_ohos 1.x 不注册类上的 async 方法（实测 "is not callable"），
+    /// 故 SFTP 入口用下方顶层 #[napi] async fn 包装，session 作为 class 引用参数传入。
+    async fn open_sftp_channel(&self) -> napi_ohos::Result<SftpSession> {
+        let handle_slot = Arc::clone(&self.inner.handle);
+        let mut slot = handle_slot.lock().await;
+        let h = slot
+            .as_mut()
+            .ok_or_else(|| napi_ohos::Error::from_reason("sftp: session closed"))?;
+        let chan = tokio::time::timeout(SFTP_STAGE_TIMEOUT, h.channel_open_session())
+            .await
+            .map_err(|_| napi_ohos::Error::from_reason("sftp: channel_open_session timeout"))?
+            .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: channel_open_session: {e}")))?;
+        tokio::time::timeout(SFTP_STAGE_TIMEOUT, chan.request_subsystem(true, "sftp"))
+            .await
+            .map_err(|_| napi_ohos::Error::from_reason("sftp: request_subsystem timeout"))?
+            .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: request_subsystem: {e}")))?;
+        let sftp = tokio::time::timeout(SFTP_STAGE_TIMEOUT, SftpSession::new(chan.into_stream()))
+            .await
+            .map_err(|_| napi_ohos::Error::from_reason("sftp: init timeout"))?
+            .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: init: {e}")))?;
+        Ok(sftp)
+    }
+
+    /// E4：列远端目录。返回 JSON 数组文本 [{name,isDir,size,mtime}]（目录优先，同名按字典序）。
+    pub async fn sftp_ls(&self, remote_path: String) -> napi_ohos::Result<String> {
+        let sftp = self.open_sftp_channel().await?;
+        let entries = tokio::time::timeout(SFTP_IO_TIMEOUT, sftp.read_dir(&remote_path))
+            .await
+            .map_err(|_| napi_ohos::Error::from_reason(format!("sftp: read_dir {remote_path} timeout")))?;
+        let entries = match entries {
+            Ok(v) => v,
+            Err(e) => {
+                return Err(napi_ohos::Error::from_reason(format!(
+                    "sftp: read_dir {remote_path}: {e}"
+                )));
+            }
+        };
+        let mut items: Vec<serde_json::Value> = Vec::new();
+        for e in entries {
+            let name = e.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let md = e.metadata();
+            items.push(serde_json::json!({
+                "name": name,
+                "isDir": md.is_dir(),
+                "size": md.size.unwrap_or(0),
+                "mtime": md.mtime.unwrap_or(0),
+            }));
+        }
+        items.sort_by(|a, b| {
+            let da = a["isDir"].as_bool().unwrap_or(false);
+            let db = b["isDir"].as_bool().unwrap_or(false);
+            db.cmp(&da).then_with(|| {
+                a["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["name"].as_str().unwrap_or(""))
+            })
+        });
+        Ok(serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()))
+    }
+
+    /// E4：下载远端文件到本地路径（流式读出，maxBytes 上限防内存失控，默认 16MB）。
+    /// 返回写入字节数。localPath 用 ArkTS 侧 context.filesDir 下的绝对路径。
+    pub async fn sftp_download(
+        &self,
+        remote_path: String,
+        local_path: String,
+        max_bytes: Option<f64>,
+    ) -> napi_ohos::Result<f64> {
+        let limit = max_bytes
+            .map(|v| if v < 1.0 { 1.0 } else { v })
+            .map(|v| v as u64)
+            .unwrap_or(SFTP_DEFAULT_MAX);
+        let sftp = self.open_sftp_channel().await?;
+        let mut file = tokio::time::timeout(SFTP_STAGE_TIMEOUT, sftp.open(&remote_path))
+            .await
+            .map_err(|_| napi_ohos::Error::from_reason(format!("sftp: open {remote_path} timeout")))?
+            .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: open {remote_path}: {e}")))?;
+        use tokio::io::AsyncReadExt;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = vec![0u8; SFTP_READ_CHUNK];
+        loop {
+            let n = tokio::time::timeout(SFTP_IO_TIMEOUT, file.read(&mut chunk))
+                .await
+                .map_err(|_| napi_ohos::Error::from_reason(format!("sftp: read {remote_path} timeout")))?
+                .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: read: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            if buf.len() as u64 + n as u64 > limit {
+                return Err(napi_ohos::Error::from_reason(format!(
+                    "sftp: {remote_path} 超过大小上限 {} 字节",
+                    limit
+                )));
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        std::fs::write(&local_path, &buf).map_err(|e| {
+            napi_ohos::Error::from_reason(format!("sftp: 写本地 {} 失败: {e}", local_path))
+        })?;
+        Ok(buf.len() as f64)
+    }
+    /// E4：上传本地文件到远端路径（对称 sftp_download：本地读出 → 流式写入，
+    /// maxBytes 上限默认 16MB，读前先查文件大小防止内存失控）。返回上传字节数。
+    /// localPath 用 ArkTS 侧 context.filesDir 下的绝对路径。
+    pub async fn sftp_upload(
+        &self,
+        remote_path: String,
+        local_path: String,
+        max_bytes: Option<f64>,
+    ) -> napi_ohos::Result<f64> {
+        let limit = max_bytes
+            .map(|v| if v < 1.0 { 1.0 } else { v })
+            .map(|v| v as u64)
+            .unwrap_or(SFTP_DEFAULT_MAX);
+        let md = std::fs::metadata(&local_path).map_err(|e| {
+            napi_ohos::Error::from_reason(format!("sftp: 读本地 {} 失败: {e}", local_path))
+        })?;
+        if md.is_dir() {
+            return Err(napi_ohos::Error::from_reason(format!(
+                "sftp: 本地 {local_path} 是目录（仅支持单文件上传）"
+            )));
+        }
+        if md.len() > limit {
+            return Err(napi_ohos::Error::from_reason(format!(
+                "sftp: {local_path} 大小 {}B 超过上传上限 {} 字节",
+                md.len(),
+                limit
+            )));
+        }
+        let data = std::fs::read(&local_path).map_err(|e| {
+            napi_ohos::Error::from_reason(format!("sftp: 读本地 {} 失败: {e}", local_path))
+        })?;
+        let sftp = self.open_sftp_channel().await?;
+        use russh_sftp::protocol::OpenFlags;
+        let mut file = tokio::time::timeout(
+            SFTP_STAGE_TIMEOUT,
+            sftp.open_with_flags(
+                &remote_path,
+                OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::TRUNCATE,
+            ),
+        )
+        .await
+        .map_err(|_| napi_ohos::Error::from_reason(format!("sftp: open {remote_path} timeout")))?
+        .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: open {remote_path}: {e}")))?;
+        use tokio::io::AsyncWriteExt;
+        // 64KB 分块写入（对齐下载读取块长，避免单包超大）
+        for chunk in data.chunks(SFTP_READ_CHUNK) {
+            tokio::time::timeout(SFTP_IO_TIMEOUT, file.write_all(chunk))
+                .await
+                .map_err(|_| napi_ohos::Error::from_reason(format!("sftp: write {remote_path} timeout")))?
+                .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: write: {e}")))?;
+        }
+        tokio::time::timeout(SFTP_IO_TIMEOUT, file.flush())
+            .await
+            .map_err(|_| napi_ohos::Error::from_reason(format!("sftp: flush {remote_path} timeout")))?
+            .map_err(|e| napi_ohos::Error::from_reason(format!("sftp: flush: {e}")))?;
+        Ok(data.len() as f64)
+    }
+}
+
+/// E4 顶层入口（napi 类不支持 async 方法，session 以 class 引用传入；ArkTS: sftpLs(session, path)）
+#[napi]
+pub async fn sftp_ls(session: &SshSession, remote_path: String) -> napi_ohos::Result<String> {
+    session.sftp_ls(remote_path).await
+}
+
+/// E4 顶层入口（ArkTS: sftpDownload(session, remote, local, maxBytes)）
+#[napi]
+pub async fn sftp_download(
+    session: &SshSession,
+    remote_path: String,
+    local_path: String,
+    max_bytes: Option<f64>,
+) -> napi_ohos::Result<f64> {
+    session.sftp_download(remote_path, local_path, max_bytes).await
+}
+
+/// T1 顶层入口（ArkTS: sftpUpload(session, remote, local, maxBytes)）
+#[napi]
+pub async fn sftp_upload(
+    session: &SshSession,
+    remote_path: String,
+    local_path: String,
+    max_bytes: Option<f64>,
+) -> napi_ohos::Result<f64> {
+    session.sftp_upload(remote_path, local_path, max_bytes).await
 }

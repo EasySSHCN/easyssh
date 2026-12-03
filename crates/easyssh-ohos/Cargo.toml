@@ -42,6 +42,11 @@ webpki-roots = "0.26"
 futures-util = "0.3"
 http = "1"
 serde_json = "1"
+# E4 SFTP：与桌面版同栈（russh 0.45 配 russh-sftp 2.x；SftpSession::new(chan.into_stream())）
+russh-sftp = "2"
+# W2 加密 PPK（PuTTY PPK v2/v3 aes256-cbc）：AES-256（纯 Rust）+ Argon2 KDF（v3，纯 Rust）
+aes = "0.8"
+argon2 = "0.5"
 
 [profile.release]
 opt-level = "z"

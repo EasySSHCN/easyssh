@@ -13,6 +13,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { mediaquery, display } from '@kit.ArkUI';
 import { GatewayBridge } from '../gateway/GatewayBridge';
 import { ConfigPage } from './ConfigPage';
+import { getSecure } from '../common/securestore';
+import { t } from '../common/i18n';
 
 const PREF_NAME = 'gateway_cfg';
 const TAG = 'easyssh-index';
@@ -87,9 +89,11 @@ struct TerminalScreen {
     const prefs = preferences.getPreferencesSync(ctx, { name: PREF_NAME });
     const base = prefs.getSync('gw.base', 'https://easyssh.cn') as string;
     const authType = prefs.getSync('gw.auth', 'token') as string;
-    const token = prefs.getSync('gw.token', '') as string;
+    // 凭据加密迁移：gw.token/gw.password 改由 Asset 加密存储读取（securestore，
+    // Asset 失败自动回退 secure_fallback），preferences 中已无明文字段
+    const token = getSecure(ctx, 'gw.token');
     const username = prefs.getSync('gw.username', '') as string;
-    const password = prefs.getSync('gw.password', '') as string;
+    const password = getSecure(ctx, 'gw.password');
     const resourceId = prefs.getSync('gw.resourceId', '') as string;
     const otp = prefs.getSync('gw.otp', '') as string;
     const ok = this.bridge.configure(base, authType, token, username, password, resourceId, otp);
@@ -133,20 +137,20 @@ struct TerminalScreen {
   build() {
     Column() {
       Row({ space: 10 }) {
-        Text('EasySSH 终端')
+        Text(t('index.title'))
           .fontSize(this.isLandscape ? 13 : 15).fontWeight(FontWeight.Medium).fontColor('#e6eef5');
         Blank();
-        Button('重连')
+        Button(t('common.reconnect'))
           .fontSize(this.isLandscape ? 11 : 12)
           .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
           .fontColor('#34d399')
           .onClick(() => { this.bridge.connect(); });
-        Button('断开')
+        Button(t('common.disconnect'))
           .fontSize(this.isLandscape ? 11 : 12)
           .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
           .fontColor('#f87171')
           .onClick(() => { this.bridge.disconnect(); });
-        Button('配置')
+        Button(t('common.configBtn'))
           .fontSize(this.isLandscape ? 11 : 12)
           .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
           .fontColor('#8aa0b4')
@@ -161,13 +165,13 @@ struct TerminalScreen {
       if (this.tokenInvalid || this.otpRequired) {
         Row({ space: 8 }) {
           Text(this.tokenInvalid
-            ? 'Token 已过期或无效——请到 gw-admin 重新签发后更新配置'
-            : '网关要求 OTP 二次认证——请回配置页填写 6 位动态码')
+            ? t('gw.tokenInvalidHint')
+            : t('index.otpBanner'))
             .fontSize(12).fontColor('#f87171')
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
-          Button('重新签发')
+          Button(t('common.reissueBtn'))
             .fontSize(12).height(28)
             .backgroundColor('#2a1414').borderColor('#f87171').borderWidth(1)
             .fontColor('#f87171')

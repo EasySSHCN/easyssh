@@ -44,6 +44,14 @@ declare module 'libeasyssh_napi.so' {
     sshConnectViaGateway(gatewayBase: string, longToken: string, resourceId: string,
       sshUser: string, sshPassword: string, timeoutMs: number | undefined,
       sshKey: string | undefined | null): Promise<GatewayTunnel>;
+    /** E4 SFTP：列远端目录 → JSON 数组文本 [{name,isDir,size,mtime}] */
+    sftpLs(session: SshSession, remotePath: string): Promise<string>;
+    /** E4 SFTP：下载远端文件（流式，maxBytes 默认 16MB）→ 本地字节数 */
+    sftpDownload(session: SshSession, remotePath: string, localPath: string,
+      maxBytes: number | undefined): Promise<number>;
+    /** T1 SFTP：上传本地文件到远端路径（流式分块，maxBytes 默认 16MB）→ 上传字节数 */
+    sftpUpload(session: SshSession, remotePath: string, localPath: string,
+      maxBytes: number | undefined): Promise<number>;
   };
   export default bridge;
 }

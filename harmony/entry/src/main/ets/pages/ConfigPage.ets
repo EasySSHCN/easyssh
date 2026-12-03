@@ -20,10 +20,18 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { mediaquery, display } from '@kit.ArkUI';
 import { GatewayApi, ResourceItem } from '../gateway/GatewayApi';
+import { t, tf } from '../common/i18n';
+import { setSecure } from '../common/securestore';
 
 const PREF_NAME = 'gateway_cfg';
 const GW_ADMIN_URL = 'https://easyssh.cn/gw-admin.html';
 const TAG = 'easyssh-config';
+
+/** E5 已信任主机条目（preferences kh.* 键 → 指纹值） */
+interface KhItem {
+  key: string;
+  fp: string;
+}
 
 // ⚠️ 调试 bootstrap（R-20261202 联调专用）：6 小时短期凭据、次日自然过期。
 // 首个正式发布前移除此常量与 aboutToAppear 预填逻辑。
@@ -47,6 +55,8 @@ export struct ConfigPage {
   // 2.1：重新签发引导卡 / OTP 高亮（preferences gw.tokenInvalid / gw.otpRequired 驱动）
   @State showReissueCard: boolean = false;
   @State otpHighlight: boolean = false;
+  // E5 已信任主机（known_hosts 管理）
+  @State khList: KhItem[] = [];
   // 横竖屏断点：宽 ≥600vp（横屏手机/平板/桌面）时表单两列网格；<600vp 单列堆叠
   @State isWide: boolean = false;
   private mqListener: mediaquery.MediaQueryListener | null = null;
@@ -64,6 +74,7 @@ export struct ConfigPage {
       this.otpHighlight = prefs.getSync('gw.otpRequired', false) as boolean;
     } catch (e) {
     }
+    this.refreshKh();
     this.initBreakpoint();
   }
 
@@ -122,7 +133,7 @@ export struct ConfigPage {
   private openGwAdmin(): void {
     const ctx = getContext(this) as common.UIAbilityContext;
     ctx.openLink(GW_ADMIN_URL).catch(() => {
-      this.result = `✘ 无法打开浏览器，请手动访问：${GW_ADMIN_URL}`;
+      this.result = tf('cfg.openBrowserFail', [GW_ADMIN_URL]);
     });
   }
 
@@ -163,7 +174,7 @@ export struct ConfigPage {
       return;
     }
     this.busy = true;
-    this.result = '…正在登录网关';
+    this.result = t('cfg.loggingIn');
     try {
       await this.ensureLogin();
     } finally {
@@ -176,7 +187,7 @@ export struct ConfigPage {
       return;
     }
     this.busy = true;
-    this.result = '…登录并拉取资源列表';
+    this.result = t('cfg.loginFetch');
     try {
       const ok = await this.ensureLogin();
       if (!ok) {
@@ -186,9 +197,9 @@ export struct ConfigPage {
       const list = await GatewayApi.listResources(this.base, this.resultJwt);
       this.resources = list;
       if (list.length === 0) {
-        this.result = '✔ 登录成功，但网关未返回任何资源';
+        this.result = t('cfg.loginNoResources');
       } else {
-        this.result = `✔ 登录成功，共 ${list.length} 个资源，点击选用`;
+        this.result = tf('cfg.loginResources', [String(list.length)]);
       }
     } catch (e) {
       this.resources = [];
@@ -206,36 +217,44 @@ export struct ConfigPage {
       const txt = data.getPrimaryText();
       if (txt !== undefined && txt !== null && txt.trim().length > 0) {
         this.token = txt.trim();
-        this.result = `✔ 已从剪贴板填入 Token（${this.token.length} 字符）`;
+        this.result = tf('cfg.pastedToken', [String(this.token.length)]);
         // 换了新 token：清除失效引导卡（新凭据待测试验证）
         this.clearGatewayFlags();
       } else {
-        this.result = '✘ 剪贴板为空或非文本';
+        this.result = t('common.clipEmpty');
       }
     } catch (e) {
-      this.result = `✘ 读剪贴板失败: ${(e as Error).message}`;
+      this.result = tf('common.clipReadFail', [(e as Error).message]);
     }
   }
 
   private save(): void {
     if (this.resourceId.trim().length === 0) {
-      this.result = '✘ 请填写资源 ID（gw-admin 签发结果中的 resource_id）';
+      this.result = t('cfg.needResourceId');
       return;
     }
     if (this.authType === 'token' && this.token.trim().length === 0) {
-      this.result = '✘ 请填写 Token（gw-admin 签发）';
+      this.result = t('cfg.needToken');
       return;
     }
     if (this.authType === 'userpass' && this.username.trim().length === 0) {
-      this.result = '✘ 请填写用户名';
+      this.result = t('cfg.needUsername');
       return;
     }
     const p = this.prefs();
     p.putSync('gw.base', this.base.trim());
     p.putSync('gw.auth', this.authType);
-    p.putSync('gw.token', this.token.trim());
+    // 凭据加密迁移：gw.token/gw.password 改走 Asset Store Kit 加密存储（securestore），
+    // 不再写入 preferences 明文；老版本残留明文字段一并清除
+    const ctx = getContext(this) as common.UIAbilityContext;
+    setSecure(ctx, 'gw.token', this.token.trim());
+    setSecure(ctx, 'gw.password', this.password);
+    try {
+      p.deleteSync('gw.token');
+      p.deleteSync('gw.password');
+    } catch (e) {
+    }
     p.putSync('gw.username', this.username.trim());
-    p.putSync('gw.password', this.password);
     p.putSync('gw.resourceId', this.resourceId.trim());
     p.putSync('gw.otp', this.otp.trim());
     p.putSync('gw.configured', true);
@@ -246,7 +265,57 @@ export struct ConfigPage {
 
   private pickResource(r: ResourceItem): void {
     this.resourceId = r.id;
-    this.result = `已选资源：${r.id}`;
+    this.result = tf('cfg.pickedResource', [r.id]);
+  }
+
+  /* ---------- E5 known_hosts 指纹管理（preferences kh.* 键） ---------- */
+
+  /** 刷新已信任主机列表（getAllSync 遍历 kh.* 键；直连 kh.<host:port> / 网关 kh.gw.<resourceId>） */
+  private refreshKh(): void {
+    try {
+      const p = this.prefs();
+      const all = p.getAllSync() as Record<string, Object>;
+      const items: KhItem[] = [];
+      Object.keys(all).forEach((k: string) => {
+        if (k.startsWith('kh.')) {
+          items.push({ key: k, fp: String(all[k]) });
+        }
+      });
+      items.sort((a: KhItem, b: KhItem) => a.key.localeCompare(b.key));
+      this.khList = items;
+    } catch (e) {
+      hilog.warn(0, TAG, 'kh refresh failed: %{public}s', (e as Error).message);
+    }
+  }
+
+  /** 删除单条已信任指纹（下次连接留空指纹将重新采集） */
+  private deleteKh(key: string): void {
+    try {
+      const p = this.prefs();
+      p.deleteSync(key);
+      p.flush();
+      this.result = `✔ ${t('kh.deleted')}: ${key}`;
+      hilog.info(0, TAG, 'kh deleted: %{public}s', key);
+    } catch (e) {
+      this.result = `✘ ${(e as Error).message}`;
+    }
+    this.refreshKh();
+  }
+
+  /** 清空全部已信任指纹 */
+  private clearKh(): void {
+    try {
+      const p = this.prefs();
+      for (const it of this.khList) {
+        p.deleteSync(it.key);
+      }
+      p.flush();
+      this.result = `✔ ${t('kh.cleared')}`;
+      hilog.info(0, TAG, 'kh cleared all (%{public}d)', this.khList.length);
+    } catch (e) {
+      this.result = `✘ ${(e as Error).message}`;
+    }
+    this.refreshKh();
   }
 
   @Builder
@@ -256,30 +325,30 @@ export struct ConfigPage {
 
   @Builder
   titleBlock() {
-    Text('EasySSH · 网关配置')
+    Text(t('cfg.title'))
       .fontSize(22).fontWeight(FontWeight.Bold).fontColor('#e6eef5')
       .margin({ top: this.showReissueCard ? 12 : 24, bottom: 4 }).width('100%');
-    Text('壳内终端经 easyssh.cn 网关 WSS 隧道连接 SSH 资源；凭据在官网服务台 gw-admin 自助签发')
+    Text(t('cfg.subtitle'))
       .fontSize(12).fontColor('#8aa0b4').width('100%').margin({ bottom: 8 });
   }
 
   /** 左列（横屏）：网关地址 + 认证方式 + 凭据区；竖屏时与右列顺序堆叠 */
   @Builder
   formLeft() {
-    this.fieldLabel('网关地址')
+    this.fieldLabel(t('gw.baseLabel'))
     TextInput({ text: this.base, placeholder: 'https://easyssh.cn' })
       .onChange((v: string) => { this.base = v; })
       .backgroundColor('#101922').borderColor('#22303d').fontColor('#e6eef5');
 
-    this.fieldLabel('认证方式')
+    this.fieldLabel(t('common.authMethod'))
     Row({ space: 8 }) {
-      Button('Token (JWT)（生产推荐）')
+      Button(t('cfg.authTokenBtn'))
         .fontSize(13)
         .backgroundColor(this.authType === 'token' ? '#34d399' : '#101922')
         .fontColor(this.authType === 'token' ? '#06120b' : '#8aa0b4')
         .onClick(() => { this.authType = 'token'; })
         .layoutWeight(1);
-      Button('账号密码（仅 dev 网关）')
+      Button(t('cfg.authUserpassBtn'))
         .fontSize(13)
         .backgroundColor(this.authType === 'userpass' ? '#34d399' : '#101922')
         .fontColor(this.authType === 'userpass' ? '#06120b' : '#8aa0b4')
@@ -288,33 +357,33 @@ export struct ConfigPage {
     }
 
     if (this.authType === 'token') {
-      this.fieldLabel('Token（gw-admin「签发 token」结果）')
-      TextArea({ text: this.token, placeholder: '粘贴签发的 Token (JWT)' })
+      this.fieldLabel(t('cfg.tokenLabel'))
+      TextArea({ text: this.token, placeholder: t('cfg.tokenPlaceholder') })
         .onChange((v: string) => { this.token = v; })
         .backgroundColor('#101922').borderColor('#22303d').fontColor('#e6eef5')
         .height(76);
-      Button('从剪贴板粘贴 Token')
+      Button(t('cfg.pasteTokenBtn'))
         .fontSize(13)
         .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
         .fontColor('#34d399')
         .width('100%').margin({ top: 6 })
         .onClick(() => { this.pasteToken(); });
       // 2.1b：有效期口径说明（对齐 auth.rs：长期 token 登录时校验 → 重签 600s 短期会话 JWT）
-      Text('Token 有效期以 gw-admin 签发时选择为准（支持 10 分钟～30 天）；长期 Token 保存后 App 每次连接自动换取 600s 短期会话，无需重复填写')
+      Text(t('cfg.tokenTtlNote'))
         .fontSize(11).fontColor('#5f7382').width('100%').margin({ top: 6 });
     } else {
-      this.fieldLabel('用户名')
-      TextInput({ text: this.username, placeholder: '仅 dev_mode 网关放行' })
+      this.fieldLabel(t('cfg.usernameLabel'))
+      TextInput({ text: this.username, placeholder: t('cfg.usernamePh') })
         .onChange((v: string) => { this.username = v; })
         .backgroundColor('#101922').borderColor('#22303d').fontColor('#e6eef5');
-      this.fieldLabel('密码')
-      TextInput({ text: this.password, placeholder: '可选' })
+      this.fieldLabel(t('cfg.passwordLabel'))
+      TextInput({ text: this.password, placeholder: t('common.optional') })
         .type(InputType.Password)
         .onChange((v: string) => { this.password = v; })
         .backgroundColor('#101922').borderColor('#22303d').fontColor('#e6eef5');
       // R-20261202：OTP 仅 userpass 路径校验（auth.rs token 直登不消费 OTP），token 模式隐藏该栏
-      this.fieldLabel('OTP 动态码（可选，dev 网关开启二次认证时必填）')
-      TextInput({ text: this.otp, placeholder: '6 位动态码' })
+      this.fieldLabel(t('cfg.otpLabel'))
+      TextInput({ text: this.otp, placeholder: t('cfg.otpPlaceholder') })
         .type(InputType.Number)
         .onChange((v: string) => {
           this.otp = v;
@@ -326,7 +395,7 @@ export struct ConfigPage {
         .borderColor(this.otpHighlight ? '#f87171' : '#22303d')
         .fontColor('#e6eef5');
       if (this.otpHighlight) {
-        Text('网关要求 OTP 二次认证：请填写 6 位动态码后重试')
+        Text(t('gw.otpRequiredFull'))
           .fontSize(11).fontColor('#f87171').width('100%').margin({ top: 4 });
       }
     }
@@ -335,13 +404,13 @@ export struct ConfigPage {
   /** 右列（横屏）：资源 ID + 列表 + 操作按钮 + 结果；竖屏时与左列顺序堆叠 */
   @Builder
   formRight() {
-    this.fieldLabel('资源 ID（resource_id）')
+    this.fieldLabel(t('cfg.resourceLabelFull'))
     Row({ space: 8 }) {
-      TextInput({ text: this.resourceId, placeholder: '如 ssh-jump01' })
+      TextInput({ text: this.resourceId, placeholder: t('cfg.resourcePh') })
         .onChange((v: string) => { this.resourceId = v; })
         .backgroundColor('#101922').borderColor('#22303d').fontColor('#e6eef5')
         .layoutWeight(1);
-      Button('获取列表')
+      Button(t('cfg.fetchListBtn'))
         .fontSize(13)
         .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
         .fontColor('#34d399')
@@ -369,14 +438,14 @@ export struct ConfigPage {
     }
 
     Row({ space: 10 }) {
-      Button('测试连接')
+      Button(t('cfg.testConnBtn'))
         .fontSize(15)
         .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
         .fontColor('#e6eef5')
         .enabled(!this.busy)
         .onClick(() => { this.testConn(); })
         .layoutWeight(1);
-      Button('保存并进入终端')
+      Button(t('cfg.saveBtn'))
         .fontSize(15).fontWeight(FontWeight.Medium)
         .backgroundColor('#34d399').fontColor('#06120b')
         .enabled(!this.busy)
@@ -391,8 +460,62 @@ export struct ConfigPage {
         .width('100%').margin({ top: 8 });
     }
 
-    Text('说明：网关 TLS 由系统证书库校验（easyssh.cn 为有效证书）；自签名网关请在网关侧配置有效证书。')
+    Text(t('cfg.tlsNote'))
       .fontSize(11).fontColor('#5f7382').width('100%').margin({ top: 18, bottom: 30 });
+  }
+
+  /** E5 已信任主机区块（known_hosts 指纹列表 + 单条删除 + 清空全部） */
+  @Builder
+  khBlock() {
+    Column() {
+      Row({ space: 8 }) {
+        Text(t('kh.title'))
+          .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#e6eef5')
+          .layoutWeight(1);
+        Button(t('kh.clear'))
+          .fontSize(12).height(28)
+          .backgroundColor('#2a1414').borderColor('#f87171').borderWidth(1)
+          .fontColor('#f87171')
+          .enabled(this.khList.length > 0)
+          .onClick(() => { this.clearKh(); });
+      }
+      .width('100%')
+
+      if (this.khList.length === 0) {
+        Text(t('kh.empty'))
+          .fontSize(11).fontColor('#5f7382').width('100%').margin({ top: 6 });
+      } else {
+        ForEach(this.khList, (it: KhItem) => {
+          Row({ space: 8 }) {
+            Column({ space: 2 }) {
+              Text(it.key).fontSize(13).fontColor('#34d399').fontWeight(FontWeight.Medium);
+              Text(it.fp).fontSize(10).fontColor('#5f7382')
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1);
+            Button(t('kh.delete'))
+              .fontSize(11).height(26)
+              .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+              .fontColor('#f87171')
+              .onClick(() => { this.deleteKh(it.key); });
+          }
+          .width('100%')
+          .padding({ top: 8, bottom: 8, left: 10, right: 10 })
+          .margin({ top: 6 })
+          .borderRadius(6)
+          .backgroundColor('#101922')
+          .alignItems(VerticalAlign.Center);
+        }, (it: KhItem) => it.key)
+      }
+    }
+    .width('100%')
+    .padding(12)
+    .margin({ top: 18, bottom: 30 })
+    .borderRadius(8)
+    .border({ width: 1, color: '#22303d' })
+    .backgroundColor('#0d151d')
+    .alignItems(HorizontalAlign.Start)
   }
 
   build() {
@@ -401,17 +524,17 @@ export struct ConfigPage {
         // ---- 2.1：重新签发引导卡（token 失效时置顶） ----
         if (this.showReissueCard) {
           Column({ space: 6 }) {
-            Text('⚠ Token 已过期或无效')
+            Text(t('cfg.reissueTitle'))
               .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#f87171');
-            Text('当前保存的长期 Token 已被网关拒绝（无效或已过期）。请打开 gw-admin 重新签发，粘贴新 Token 后点「测试连接」确认。')
+            Text(t('cfg.reissueBody'))
               .fontSize(12).fontColor('#c8d6e2');
             Row({ space: 8 }) {
-              Button('打开 gw-admin 重新签发')
+              Button(t('cfg.reissueBtn'))
                 .fontSize(13).height(32).layoutWeight(1)
                 .backgroundColor('#2a1414').borderColor('#f87171').borderWidth(1)
                 .fontColor('#f87171')
                 .onClick(() => { this.openGwAdmin(); });
-              Button('知道了')
+              Button(t('common.gotIt'))
                 .fontSize(13).height(32)
                 .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
                 .fontColor('#8aa0b4')
@@ -455,6 +578,9 @@ export struct ConfigPage {
           .alignItems(HorizontalAlign.Start)
           .constraintSize({ minWidth: '100%' })
         }
+
+        // ---- E5：已信任主机（known_hosts）管理，两种断点下均在表单下方全宽 ----
+        this.khBlock()
       }
       .padding({ left: 18, right: 18 })
       .width('100%').alignItems(HorizontalAlign.Start)

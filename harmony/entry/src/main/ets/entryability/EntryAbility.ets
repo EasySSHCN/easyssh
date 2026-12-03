@@ -1,6 +1,7 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { migrateFromPrefs, auditPrefsKeys } from '../common/securestore';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'easyssh';
@@ -13,6 +14,17 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'EasySSH EntryAbility onCreate');
+    // 凭据加密迁移：老版本 gateway_cfg 中的 gw.token/gw.password 明文 → Asset 加密存储
+    // （幂等：迁移后 preferences 字段已删除，二次启动零迁移）
+    try {
+      const moved = migrateFromPrefs(this.context, 'gateway_cfg', ['gw.token', 'gw.password']);
+      if (moved > 0) {
+        hilog.info(DOMAIN, TAG, 'credential migration done: %{public}d field(s) → asset', moved);
+      }
+      auditPrefsKeys(this.context, 'gateway_cfg', ['gw.token', 'gw.password']);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'credential migration failed: %{public}s', (e as Error).message);
+    }
     const pocParam = want?.parameters?.['poc'];
     if (pocParam === '1' || pocParam === 1) {
       this.openPoc = true;
@@ -31,7 +43,8 @@ export default class EntryAbility extends UIAbility {
     if (termParam === '1' || termParam === 1) {
       this.openTerm = true;
       const termKeys: string[] = ['termHost', 'termPort', 'termUser', 'termPass', 'termAuto', 'termCmd64',
-        'termMode', 'termToken', 'termAuth', 'termKey64', 'termKeyPass', 'termFp'];
+        'termMode', 'termToken', 'termAuth', 'termKey64', 'termKeyPass', 'termFp',
+        'termSftpAuto', 'termSftpUploadAuto'];
       for (const k of termKeys) {
         const v = want?.parameters?.[k];
         if (v !== undefined) {

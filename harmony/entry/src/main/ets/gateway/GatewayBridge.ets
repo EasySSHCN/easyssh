@@ -33,6 +33,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { GatewayApi, GatewayBase } from './GatewayApi';
+import { t, tf } from '../common/i18n';
 
 const PREF_NAME = 'gateway_cfg';
 const RECONNECT_MAX = 3;
@@ -122,7 +123,7 @@ export class GatewayBridge {
     this.wantClose = true;
     this.stopReconTimer();
     this.closeQuiet();
-    this.notify('closed-manual', '已手动断开');
+    this.notify('closed-manual', t('common.manualClosed'));
     return 'ok';
   }
 
@@ -170,13 +171,13 @@ export class GatewayBridge {
     this.stopReconTimer();
     this.attempts += 1;
     if (this.attempts > RECONNECT_MAX) {
-      this.notify('error', `网关不可达：已重试 ${this.attempts - 1}/${RECONNECT_MAX} 次，停止重连（${reason}）`);
+      this.notify('error', tf('gw.unreachableExhaustedWhy', [String(this.attempts - 1), String(RECONNECT_MAX), reason]));
       this.fire('retry-exhausted', reason);
       return;
     }
     const n = this.attempts;
     const delay = 1000 * Math.pow(2, n - 1);
-    this.notify('reconnecting', `尝试 ${n}/${RECONNECT_MAX}`);
+    this.notify('reconnecting', tf('gw.attempt', [String(n), String(RECONNECT_MAX)]));
     this.fire('reconnecting', `${n}/${RECONNECT_MAX}`);
     this.reconTimer = setTimeout(() => {
       this.reconTimer = -1;
@@ -192,18 +193,18 @@ export class GatewayBridge {
     if (errKind === 'GATEWAY_AUTH_PLACEHOLDER_DENIED' || errKind === 'GATEWAY_AUTH_FAILED') {
       // token 无效/过期：立即停止重连，打 gw-admin 引导卡标记
       this.markFlag('gw.tokenInvalid', true);
-      this.notify('error-token', 'Token 已过期或无效——请到 gw-admin 重新签发后更新配置');
+      this.notify('error-token', t('gw.tokenInvalidHint'));
       this.fire('token-invalid', errKind);
       return;
     }
     if (errKind === 'GATEWAY_OTP_REQUIRED') {
       this.markFlag('gw.otpRequired', true);
-      this.notify('otp-required', '网关要求 OTP 二次认证：请回配置页填写 6 位动态码');
+      this.notify('otp-required', t('gw.otpRequiredCfg'));
       this.fire('otp-required', errKind);
       return;
     }
     if (errKind === 'GATEWAY_UNREACHABLE') {
-      this.scheduleRetry('网关不可达');
+      this.scheduleRetry(t('gw.reasonUnreachable'));
       return;
     }
     // RESOURCE_NOT_FOUND / UNKNOWN：重连无意义，直接停止
@@ -223,11 +224,11 @@ export class GatewayBridge {
     this.notify('connecting', '');
     const cfg = this.cfg;
     if (cfg === null) {
-      this.notify('error', '配置缺失：请先在配置页保存网关参数');
+      this.notify('error', t('gw.cfgMissingSave'));
       return;
     }
     if (cfg.resourceId.length === 0) {
-      this.notify('error', '资源 ID 未配置');
+      this.notify('error', t('gw.resourceMissing'));
       return;
     }
     // 1) 登录换短期 JWT（token 直登 / userpass dev 路径）
@@ -268,12 +269,12 @@ export class GatewayBridge {
     try {
       ws.connect(url, opt, (err: BusinessError) => {
         if (err) {
-          this.onRemoteClosed(`连接失败: ${err.message}`);
+          this.onRemoteClosed(tf('gw.connectFail', [err.message]));
         }
         // 成功路径由 'open' 事件通知
       });
     } catch (e) {
-      this.onRemoteClosed(`connect 异常: ${(e as BusinessError).message}`);
+      this.onRemoteClosed(tf('gw.connectException', [(e as BusinessError).message]));
     }
   }
 
