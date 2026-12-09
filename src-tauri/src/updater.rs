@@ -3,7 +3,7 @@
  *  1) GET {base}/api/update/check → 加密信封（AES-256-GCM + HMAC-SHA256 时效签名）
  *  2) 下载 <file>.enc → 流式解密（AES-256-CTR + HMAC-SHA256 双校验）
  *  3) 原地替换：旧 exe 改名 .bak → 新 exe 顶替原名 → 分离重启（防降级 + EBUSY 兜底） */
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 use sha2::Digest;
@@ -61,13 +61,6 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
     hm.finalize().into_bytes().to_vec()
 }
 
-fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
-    use hmac::Mac;
-    let mut hm = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).expect("hmac key");
-    hm.update(data);
-    hex(&hm.finalize().into_bytes())
-}
-
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -79,59 +72,90 @@ fn b64d(s: &str) -> Result<Vec<u8>, String> {
         .map_err(|e: base64::DecodeError| format!("base64 解码失败: {e}"))
 }
 
-fn b64e(b: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(b)
-}
-
 /* ---------- v5(M1)/F-M1-01：OTA Ed25519 验签（公钥编译期嵌入，S-OTA-01） ---------- */
 /// 官方发布机 Ed25519 公钥（base64，32 字节）。对应私钥仅发布机持有
 /// （docs/v5/update-sign-private.key，勿入库——.gitignore 已排除；轮换时新增字段双公钥过渡）。
 pub const OTA_PUBKEY_B64: &str = "XjWJX7593VwDhOElMMHAOnDWFWy71cgBkNXv/vERGHg=";
 /// 公钥指纹（SHA-256 前 16 hex），设置页「检查更新」详情区展示
 pub const OTA_PUBKEY_FP: &str = "48fa5a439c7dc385";
-/// v5 兼容窗口已关闭（2026-11-03）：发布机 sync.js 已集成 Ed25519 签名（dsh 身份
-/// 自动签发，密钥 /opt/dsh/home/secrets/update-sign-private.key），全量清单均带
-/// `ed25519` 字段——正式版起强制验签，无签名/验签失败的清单一律拒绝（S-OTA-06）。
-pub const OTA_SIG_STRICT: bool = true;
+/// R-20261203-002/S-01：v4 老通道兼容窗口正式关闭——Ed25519 验签全量强制。
+/// 旧常量 OTA_SIG_STRICT 及「无签名字段回落 v4 信封」分支已移除：manifest 缺
+/// `ed25519` 字段一律明确拒绝并提示手动下载（绝无静默回落）。
 
-/// 解码内嵌公钥（32 字节）
-pub fn ota_pubkey() -> Result<Vec<u8>, String> {
+/// 换钥过渡期第二把公钥（R-20261209-001）：Ed25519 双公钥过渡窗口编译期嵌入，
+/// 对应"新 master"私钥。**空串/未设置时自动退化为单钥模式**（仅 OTA_PUBKEY_B64，
+/// 行为与双钥功能落地前完全兼容）。正式切换后旧值置空、新值填入本字段。
+pub const OTA_PUBKEY_B64_NEW: &str = "";
+
+/// 缺签名/验签失败时的统一指引文案（S-01：明确拒绝 + 手动下载）
+fn manual_download_hint() -> String {
+    "可到 easyssh.cn/download.html 手动下载最新版本并核对 SHA-256".to_string()
+}
+
+/// 解码 base64 公钥并校验长度（32 字节）
+fn decode_pubkey32(b64: &str, what: &str) -> Result<Vec<u8>, String> {
     use base64::Engine as _;
     let b = base64::engine::general_purpose::STANDARD
-        .decode(OTA_PUBKEY_B64)
-        .map_err(|e| format!("内嵌公钥解码失败: {e}"))?;
+        .decode(b64)
+        .map_err(|e| format!("{what}解码失败: {e}"))?;
     if b.len() != 32 {
-        return Err(format!("内嵌公钥长度非法({} != 32)", b.len()));
+        return Err(format!("{what}长度非法({} != 32)", b.len()));
     }
     Ok(b)
 }
 
-/// 升级清单验签：清单 + 签名 → Ok((verified, legacy_unsigned))
-/// - 签名有效 → (true, false)
-/// - 无签名字段 → 严格模式 Err；兼容窗口 (true, true) 并打警告（v4 老通道过渡）
-/// - 签名存在但无效 → 一律 Err（安全事件：清单可能被篡改）
-pub fn verify_manifest_signature(
+/// 解码旧公钥（32 字节）
+pub fn ota_pubkey() -> Result<Vec<u8>, String> {
+    decode_pubkey32(OTA_PUBKEY_B64, "内嵌公钥")
+}
+
+/// 当前生效的验签公钥列表（R-20261209-001 双公钥过渡）：
+/// [旧公钥] 或 [旧公钥, 新公钥]——OTA_PUBKEY_B64_NEW 为空时自动退化为单钥模式。
+pub fn ota_pubkeys() -> Result<Vec<Vec<u8>>, String> {
+    let mut keys = vec![decode_pubkey32(OTA_PUBKEY_B64, "内嵌公钥")?];
+    if !OTA_PUBKEY_B64_NEW.trim().is_empty() {
+        keys.push(decode_pubkey32(OTA_PUBKEY_B64_NEW, "内嵌新公钥")?);
+    }
+    Ok(keys)
+}
+
+/// 升级清单验签（S-01 全量切换后唯一路径；R-20261209-001 双公钥过渡）：
+/// 对内嵌公钥列表逐一尝试验签，**任一通过即 PASS，全部失败才 FAIL**。
+/// - 无 `ed25519` 字段（v4 老信封清单）→ 明确 Err，提示手动下载（不随双钥改动回退）；
+/// - 签名存在但两把公钥均验不过 → 一律 Err（安全事件：清单可能被篡改）。
+pub fn verify_manifest_signature(manifest: &Value) -> Result<bool, String> {
+    verify_manifest_signature_with_any(manifest, &ota_pubkeys()?)
+}
+
+/// 可注入公钥列表的验签实现（测试/过渡窗口用；生产路径走内嵌公钥）
+pub fn verify_manifest_signature_with_any(
     manifest: &Value,
-) -> Result<(bool, bool), String> {
+    pubkeys: &[Vec<u8>],
+) -> Result<bool, String> {
     let fields = easyssh_core::ota_sign::parse_manifest_fields(manifest)?;
-    match easyssh_core::ota_sign::manifest_signature(manifest)? {
-        Some(sig) => {
-            easyssh_core::ota_sign::verify_manifest(&fields, &sig, &ota_pubkey()?)?;
-            Ok((true, false))
-        }
-        None => {
-            if OTA_SIG_STRICT {
-                return Err("升级清单缺少 Ed25519 签名，已拒绝（5.0 起强制验签）".into());
-            }
-            eprintln!(
-                "[update] 警告：升级清单无 ed25519 签名(v4 老通道兼容窗口放行)； \
-                 latestVersion={} file={}",
-                fields.latest_version, fields.file
-            );
-            Ok((true, true))
+    let Some(sig) = easyssh_core::ota_sign::manifest_signature(manifest)? else {
+        return Err(format!(
+            "升级清单缺少 Ed25519 签名（v4 对称信封老通道已退役），已拒绝安装；{}",
+            manual_download_hint()
+        ));
+    };
+    let mut last_err = String::new();
+    for key in pubkeys {
+        match easyssh_core::ota_sign::verify_manifest(&fields, &sig, key) {
+            Ok(()) => return Ok(true),
+            Err(e) => last_err = e,
         }
     }
+    Err(if last_err.is_empty() {
+        "签名校验失败：无可用验签公钥".to_string()
+    } else {
+        last_err
+    })
+}
+
+/// 单公钥验签变体（既有调用面/测试用；等价于单元素公钥列表）
+pub fn verify_manifest_signature_with(manifest: &Value, pubkey32: &[u8]) -> Result<bool, String> {
+    verify_manifest_signature_with_any(manifest, std::slice::from_ref(&pubkey32.to_vec()))
 }
 
 pub fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {    let pa: Vec<&str> = a.split('.').collect();
@@ -157,46 +181,28 @@ pub fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {    let pa: Vec<&str
     std::cmp::Ordering::Equal
 }
 
-/// 读取升级主密钥（exe 同目录 update-keys.json 的 masterKeyBase64）
-/// 构建期嵌入的主密钥 JSON（见 build.rs；公开构建为空串）
+/// 构建期嵌入的主密钥 JSON（见 build.rs；公开构建为空串）。
+/// R-20261203-002/S-01：update-keys.json 从现役部署形态退役——密钥文件归档于
+/// secrets-vault（easyssh/update-keys.json），不再放入仓库根/发布包/exe 同目录；
+/// 构建期仅经 EASYSSH_UPDATE_KEYS 环境变量或 secrets-vault 归档路径注入（build.rs）。
 pub const MASTER_KEY_JSON: &str = include!(concat!(env!("OUT_DIR"), "/embedded_update_keys.rs"));
 
-pub fn load_master(base_dir: &Path) -> Result<Vec<u8>, String> {
-    load_masters(base_dir)?
+/// 主密钥（构建期嵌入唯一来源）。S-01 起移除 exe 同目录 update-keys.json 读取——
+/// 部署形态不再携带密钥文件，防「随包密钥=发布权限」的对称信封暴露面。
+pub fn load_master() -> Result<Vec<u8>, String> {
+    load_masters()
         .into_iter()
         .next()
-        .ok_or_else(|| "升级密钥未配置(update-keys.json 缺失或无效)，在线升级不可用".to_string())
+        .ok_or_else(|| "升级密钥未配置(构建期未嵌入)，在线升级不可用".to_string())
 }
 
-/// v5.1.2/R-20261111-001 Phase B：升级通道双密钥探测
-/// 返回 [主密钥, 回退密钥(如有)]——主密钥来自 update-keys.json 的 masterKeyBase64
-/// （exe 同目录文件优先，否则构建期嵌入），回退密钥来自同一来源的 masterPrevBase64
-/// （主密钥轮换过渡窗口；窗口结束后移除该字段即可停用回退）。
-pub fn load_masters(base_dir: &Path) -> Result<Vec<Vec<u8>>, String> {
-    let mut primary: Option<Vec<u8>> = None;
-    let mut prev: Option<Vec<u8>> = None;
-    // 1) exe 同目录 update-keys.json 优先（用户可自行更换密钥）
-    if let Ok(raw) = std::fs::read_to_string(base_dir.join("update-keys.json")) {
-        primary = parse_master(&raw);
-        prev = parse_prev(&raw);
-    }
-    // 2) 构建期嵌入密钥（官方包携带）——文件缺失/无效的字段逐个兜底
-    if primary.is_none() {
-        primary = parse_master(MASTER_KEY_JSON);
-        if prev.is_none() {
-            prev = parse_prev(MASTER_KEY_JSON);
-        }
-    } else if prev.is_none() {
-        // 主密钥取自本地文件但回退字段缺失时，仍尝试嵌入文件里的回退密钥
-        prev = parse_prev(MASTER_KEY_JSON);
-    }
+/// 升级通道密钥列表：[主密钥, 回退密钥(如有)]，均来自构建期嵌入 JSON
+/// （masterKeyBase64 / masterPrevBase64；回退密钥仅双密钥轮换过渡窗口携带）。
+pub fn load_masters() -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    if let Some(k) = primary { out.push(k); }
-    if let Some(k) = prev { out.push(k); }
-    if out.is_empty() {
-        return Err("升级密钥未配置(update-keys.json 缺失或无效)，在线升级不可用".into());
-    }
-    Ok(out)
+    if let Some(k) = parse_master(MASTER_KEY_JSON) { out.push(k); }
+    if let Some(k) = parse_prev(MASTER_KEY_JSON) { out.push(k); }
+    out
 }
 
 fn parse_master(raw: &str) -> Option<Vec<u8>> {
@@ -435,3 +441,118 @@ fn decrypt_file(
 
 /* 调试注记：Ctr128BE::new_from_slice 未满足 bound 时，检查 aes/ctr 版本唯一性
  * 与 digest 版本一致性（本工程 aes 0.8.4 / ctr 0.9.2 / digest 0.10） */
+
+#[cfg(test)]
+mod tests {
+    //! R-20261203-002/S-01：Ed25519 全量切换后的验签路径（缺字段拒绝/坏签名拒绝/正常验签）。
+    use super::*;
+    use serde_json::json;
+
+    /// 测试用独立键对（生产公钥编译期嵌入不可签发，注入公钥走 _with 变体）
+    fn test_manifest_with_sig() -> (Value, [u8; 32], Vec<u8>) {
+        let (seed, pk) = easyssh_core::ota_sign::generate_keypair().unwrap();
+        let fields = easyssh_core::ota_sign::OtaManifestFields {
+            latest_version: "5.3.1".into(),
+            released_at: "2026-12-03".into(),
+            file: "EasySSH-5.3.1-portable.exe".into(),
+            sha256: "abcdef0123456789".into(),
+            size: 19_876_543,
+            enc_url: "dl/v5/EasySSH-5.3.1-portable.exe.enc".into(),
+        };
+        let sig = easyssh_core::ota_sign::sign_manifest(&fields, &seed).unwrap();
+        let manifest = json!({
+            "latestVersion": "5.3.1",
+            "releasedAt": "2026-12-03",
+            "files": [{
+                "kind": "exe",
+                "file": "EasySSH-5.3.1-portable.exe",
+                "sha256": "abcdef0123456789",
+                "size": 19876543,
+                "encUrl": "dl/v5/EasySSH-5.3.1-portable.exe.enc",
+            }],
+            "ed25519": sig,
+        });
+        (manifest, pk, seed)
+    }
+
+    #[test]
+    fn verify_accepts_valid_signature() {
+        let (manifest, pk, _seed) = test_manifest_with_sig();
+        assert!(verify_manifest_signature_with(&manifest, &pk).unwrap());
+    }
+
+    #[test]
+    fn verify_rejects_missing_signature_with_manual_download_hint() {
+        // S-01：老 v4 信封清单（无 ed25519 字段）→ 明确拒绝，绝不回落老通道
+        let (mut manifest, pk, _seed) = test_manifest_with_sig();
+        manifest.as_object_mut().unwrap().remove("ed25519");
+        let err = verify_manifest_signature_with(&manifest, &pk).unwrap_err();
+        assert!(err.contains("缺少 Ed25519 签名"), "文案缺失: {err}");
+        assert!(err.contains("退役"), "应说明老通道退役: {err}");
+        assert!(err.contains("手动下载"), "应提示手动下载: {err}");
+        // 生产路径（内嵌公钥）同样拒绝
+        assert!(verify_manifest_signature(&manifest).is_err());
+    }
+
+    #[test]
+    fn verify_rejects_bad_signature() {
+        // 攻击者自签（公钥不同）→ 拒绝
+        let (manifest, _real_pk, seed) = test_manifest_with_sig();
+        let (_, attacker_pk) = easyssh_core::ota_sign::generate_keypair().unwrap();
+        let err = verify_manifest_signature_with(&manifest, &attacker_pk).unwrap_err();
+        assert!(err.contains("签名校验失败") || err.contains("篡改"), "文案缺失: {err}");
+        // 篡改清单字段 → 验签失败
+        let (mut tampered, pk, _s2) = test_manifest_with_sig();
+        tampered["files"][0]["sha256"] = json!("deadbeef");
+        let _ = seed;
+        assert!(verify_manifest_signature_with(&tampered, &pk).is_err());
+    }
+
+    /* ---------- R-20261209-001：Ed25519 双公钥过渡 ---------- */
+
+    #[test]
+    fn dual_key_accepts_old_key_signature() {
+        // 旧钥签清单 + 双钥列表 → PASS
+        let (manifest, old_pk, _seed_old) = test_manifest_with_sig();
+        let (_ns, new_pk) = easyssh_core::ota_sign::generate_keypair().unwrap();
+        let keys = vec![old_pk.to_vec(), new_pk.to_vec()];
+        assert!(verify_manifest_signature_with_any(&manifest, &keys).unwrap());
+    }
+
+    #[test]
+    fn dual_key_accepts_new_key_signature() {
+        // 新钥签清单 + 双钥列表（旧钥在前）→ PASS（任一通过即 PASS）
+        let (_os, old_pk) = easyssh_core::ota_sign::generate_keypair().unwrap();
+        let (manifest, new_pk, _seed_new) = test_manifest_with_sig();
+        let keys = vec![old_pk.to_vec(), new_pk.to_vec()];
+        assert!(verify_manifest_signature_with_any(&manifest, &keys).unwrap());
+    }
+
+    #[test]
+    fn dual_key_rejects_third_party_signature() {
+        // 第三方（攻击者）钥签清单 + 双钥列表 → 全部失败才 FAIL
+        let (_os, old_pk) = easyssh_core::ota_sign::generate_keypair().unwrap();
+        let (_ns, new_pk) = easyssh_core::ota_sign::generate_keypair().unwrap();
+        let (manifest, _tp_pk, _seed_tp) = test_manifest_with_sig(); // 由第三方钥签发
+        let keys = vec![old_pk.to_vec(), new_pk.to_vec()];
+        let err = verify_manifest_signature_with_any(&manifest, &keys).unwrap_err();
+        assert!(err.contains("签名校验失败") || err.contains("篡改"), "文案缺失: {err}");
+    }
+
+    #[test]
+    fn empty_new_pubkey_falls_back_to_single_key_mode() {
+        // OTA_PUBKEY_B64_NEW 为空 = 单钥兼容模式：公钥列表仅含旧钥
+        let prod_keys = ota_pubkeys().unwrap();
+        assert_eq!(prod_keys.len(), 1, "NEW 为空时应退化为单钥模式");
+        // 单钥模式下：本钥签清单 PASS，他钥签清单 FAIL（用临时钥对模拟单钥行为）
+        let (manifest, pk, _seed) = test_manifest_with_sig();
+        let single = vec![pk.to_vec()];
+        assert!(verify_manifest_signature_with_any(&manifest, &single).unwrap());
+        let (manifest_new, _npk, _ns) = test_manifest_with_sig(); // 另一把临时钥签发
+        assert!(verify_manifest_signature_with_any(&manifest_new, &single).is_err());
+        // 生产路径（内嵌公钥，当前 NEW 为空）走同一单钥尝试逻辑：
+        // 测试临时钥签的清单不匹配生产内嵌钥 → Err（证明逐一尝试、全败才 FAIL）
+        let err = verify_manifest_signature(&manifest).unwrap_err();
+        assert!(err.contains("签名校验失败") || err.contains("篡改"), "文案缺失: {err}");
+    }
+}

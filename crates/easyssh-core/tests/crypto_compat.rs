@@ -42,8 +42,10 @@ fn encrypt_roundtrip_matches_node_format() {
 
 #[test]
 fn unwrap_node_wrapped_dek() {
+    // R-20261203-002/S-02：unwrap_dek 返回 Zeroizing<Vec<u8>>（drop 自动清零），
+    // 值语义经解引用比较，与 3.x Node 向量互通不变
     let got = unwrap_dek(WRAP_VECTOR, PW).expect("unwrap");
-    assert_eq!(got, dek());
+    assert_eq!(&*got, &dek());
 }
 
 #[test]
@@ -57,7 +59,7 @@ fn wrap_roundtrip() {
     // 服务器版 v4.3.0 的 wrap:v2(600k) 兼容由 lib 内 wrap_v2_compat 测试覆盖
     let wrapped = wrap_dek(&dek(), PW).expect("wrap");
     assert!(wrapped.starts_with("wrap:v3:"));
-    assert_eq!(unwrap_dek(&wrapped, PW).unwrap(), dek());
+    assert_eq!(&*unwrap_dek(&wrapped, PW).unwrap(), &dek());
     assert!(unwrap_dek(&wrapped, "nope").is_err());
 }
 

@@ -33,10 +33,10 @@ interface KhItem {
   fp: string;
 }
 
-// ⚠️ 调试 bootstrap（R-20261202 联调专用）：6 小时短期凭据、次日自然过期。
-// 首个正式发布前移除此常量与 aboutToAppear 预填逻辑。
-const EMU_BOOTSTRAP_TOKEN = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjdG9AdHJhZS5lbWFpbCIsInJvbGVzIjpbInVzZXIiXSwiaWF0IjoxNzk2MjE3NDI2LCJleHAiOjE3OTYyMzkwMjYsImlzcyI6ImVhc3lzc2gtZ2F0ZXdheSJ9.00ytECW4DDbkQkEiYSjRhoHvipn3OFEfrJxtso2uBOE';
-const EMU_BOOTSTRAP_RESOURCE = 'ssh-la01';
+/* R-20261202 联调期曾在此预填 EMU_BOOTSTRAP_TOKEN/EMU_BOOTSTRAP_RESOURCE（6h 短期凭据），
+ * 首个正式发布前已移除（T2 收尾，升级说明见 docs/真机验收清单-EasySSH.md）。
+ * 现策略：冷启动表单为空；网关地址默认 https://easyssh.cn 保留；凭据一律走 gw-admin
+ * 签发 → 「从剪贴板粘贴 Token」产品路径（cfg.pasteTokenBtn）。 */
 
 @Component
 export struct ConfigPage {
@@ -62,10 +62,7 @@ export struct ConfigPage {
   private mqListener: mediaquery.MediaQueryListener | null = null;
 
   aboutToAppear(): void {
-    if (this.token.length === 0 && EMU_BOOTSTRAP_TOKEN.length > 0) {
-      this.token = EMU_BOOTSTRAP_TOKEN;
-      this.resourceId = EMU_BOOTSTRAP_RESOURCE;
-    }
+    // bootstrap 预填已移除（T2）：首启表单为空，凭据由用户经 gw-admin 签发后粘贴。
     // 2.1：读取跨页标记（TerminalPage/GatewayBridge 置位）
     try {
       const ctx = getContext(this) as common.UIAbilityContext;

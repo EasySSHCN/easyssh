@@ -1,8 +1,13 @@
 //! AES-256-GCM 秘密加密与主密码 DEK 包裹/解包（与 3.x Electron 版协议完全兼容）。
+//!
+//! R-20261203-002/S-02（UPGRADE-PLAN §3.3）：DEK 与明文中间缓冲接 zeroize——
+//! `unwrap_dek` 返回 `Zeroizing<Vec<u8>>`（drop 自动清零），wrap/unwrap 内部
+//! KEK 派生缓冲为 `Zeroizing`，解密失败路径的密文缓冲显式清零。
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use rand::RngCore;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const ENC_PREFIX: &str = "enc:v1:";
 pub const WRAP_PREFIX: &str = "wrap:v1:";
@@ -47,7 +52,8 @@ pub fn encrypt_secret(plain: &str, dek: &[u8]) -> Result<String, String> {
     ))
 }
 
-/// 解密秘密字段；非密文（3.x 旧明文）原样返回
+/// 解密秘密字段；非密文（3.x 旧明文）原样返回。
+/// S-02：解密失败的密文缓冲显式清零；成功路径明文中间缓冲在转 String 后清零。
 pub fn decrypt_secret(v: &str, dek: &[u8]) -> Result<String, String> {
     if !v.starts_with(ENC_PREFIX) {
         return Ok(v.to_string());
@@ -63,10 +69,16 @@ pub fn decrypt_secret(v: &str, dek: &[u8]) -> Result<String, String> {
     let a = aes(dek)?;
     let mut full = ct;
     full.extend_from_slice(&tag);
-    let pt = a
+    let mut pt = a
         .decrypt(Nonce::from_slice(&iv), full.as_ref())
-        .map_err(|_| "解密失败(密钥不匹配或数据被篡改)".to_string())?;
-    Ok(String::from_utf8_lossy(&pt).to_string())
+        .map_err(|_| {
+            full.zeroize();
+            "解密失败(密钥不匹配或数据被篡改)".to_string()
+        })?;
+    let s = String::from_utf8_lossy(&pt).to_string();
+    pt.zeroize();
+    full.zeroize();
+    Ok(s)
 }
 
 /// 用口令派生 KEK 并包裹 DEK → `wrap:v3:<salt>:<iv>:<tag>:<密文>`（Argon2id）
@@ -77,9 +89,10 @@ pub fn wrap_dek(dek: &[u8], pw: &str) -> Result<String, String> {
     rand::thread_rng().fill_bytes(&mut salt);
     let mut iv = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut iv);
-    let mut kek = [0u8; 32];
-    argon2id_kek(pw.as_bytes(), &salt, &mut kek)?;
-    let a = aes(&kek)?;
+    // S-02：KEK 派生缓冲 Zeroizing（drop 自动清零）
+    let mut kek = Zeroizing::new([0u8; 32]);
+    argon2id_kek(pw.as_bytes(), &salt, &mut *kek)?;
+    let a = aes(&*kek)?;
     let mut ct = a
         .encrypt(Nonce::from_slice(&iv), Payload::from(dek))
         .map_err(|e| e.to_string())?;
@@ -103,14 +116,17 @@ fn argon2id_kek(pw: &[u8], salt: &[u8], out: &mut [u8; 32]) -> Result<(), String
         .map_err(|e| format!("Argon2 派生失败: {e}"))
 }
 
+/// PBKDF2 包裹实现（v1/v2 历史格式；现仅测试向量构造使用，读兼容路径不经过它）
+#[allow(dead_code)]
 fn wrap_dek_v2(dek: &[u8], pw: &str, iter: u32, prefix: &str) -> Result<String, String> {
     let mut salt = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt);
     let mut iv = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut iv);
-    let mut kek = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pw.as_bytes(), &salt, iter, &mut kek);
-    let a = aes(&kek)?;
+    // S-02：KEK 派生缓冲 Zeroizing（drop 自动清零）
+    let mut kek = Zeroizing::new([0u8; 32]);
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pw.as_bytes(), &salt, iter, &mut *kek);
+    let a = aes(&*kek)?;
     let mut ct = a
         .encrypt(Nonce::from_slice(&iv), Payload::from(dek))
         .map_err(|e| e.to_string())?;
@@ -140,7 +156,9 @@ pub fn wrap_version(wrapped: &str) -> Option<u8> {
 
 /// 用口令从 `config.key.enc` 内容解包出 DEK；口令错误(GCM tag 校验失败)返回错误。
 /// 三格式兼容：wrap:v1（100k，3.x/v4 旧数据）/ wrap:v2（600k）/ wrap:v3（Argon2id）。
-pub fn unwrap_dek(wrapped: &str, pw: &str) -> Result<Vec<u8>, String> {
+/// S-02：返回 `Zeroizing<Vec<u8>>`——DEK 副本 drop 自动清零；内部 KEK 派生缓冲
+/// 为 `Zeroizing`，解密失败路径的密文缓冲显式清零。
+pub fn unwrap_dek(wrapped: &str, pw: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     let version = wrap_version(wrapped).ok_or("主密码文件格式无效")?;
     let prefix = match version {
         1 => WRAP_PREFIX,
@@ -157,22 +175,27 @@ pub fn unwrap_dek(wrapped: &str, pw: &str) -> Result<Vec<u8>, String> {
     let iv = b64().decode(parts[1]).map_err(|e| e.to_string())?;
     let tag = b64().decode(parts[2]).map_err(|e| e.to_string())?;
     let ct = b64().decode(parts[3]).map_err(|e| e.to_string())?;
-    let mut kek = [0u8; 32];
+    let mut kek = Zeroizing::new([0u8; 32]);
     match version {
-        1 => pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pw.as_bytes(), &salt, PBKDF2_ITER, &mut kek),
-        2 => pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pw.as_bytes(), &salt, PBKDF2_ITER_V2, &mut kek),
-        _ => argon2id_kek(pw.as_bytes(), &salt, &mut kek)?,
+        1 => pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pw.as_bytes(), &salt, PBKDF2_ITER, &mut *kek),
+        2 => pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pw.as_bytes(), &salt, PBKDF2_ITER_V2, &mut *kek),
+        _ => argon2id_kek(pw.as_bytes(), &salt, &mut *kek)?,
     }
-    let a = aes(&kek)?;
+    let a = aes(&*kek)?;
     let mut full = ct;
     full.extend_from_slice(&tag);
-    let dek = a
-        .decrypt(Nonce::from_slice(&iv), full.as_ref())
-        .map_err(|_| "主密码错误".to_string())?;
+    let dek = match a.decrypt(Nonce::from_slice(&iv), full.as_ref()) {
+        Ok(d) => d,
+        Err(_) => {
+            full.zeroize();
+            return Err("主密码错误".to_string());
+        }
+    };
+    full.zeroize();
     if dek.len() != 32 {
         return Err("解包出的密钥长度异常".into());
     }
-    Ok(dek)
+    Ok(Zeroizing::new(dek))
 }
 
 #[cfg(test)]
@@ -190,7 +213,9 @@ mod tests {
         let wrapped = wrap_dek(&dek, "correct horse").unwrap();
         assert!(wrapped.starts_with(WRAP_PREFIX_V3));
         assert_eq!(wrap_version(&wrapped), Some(3));
-        assert_eq!(unwrap_dek(&wrapped, "correct horse").unwrap(), dek);
+        // S-02：unwrap_dek 返回 Zeroizing<Vec<u8>>（drop 自动清零），解引用比较值
+        let got = unwrap_dek(&wrapped, "correct horse").unwrap();
+        assert_eq!(&*got, &dek);
         assert!(unwrap_dek(&wrapped, "wrong").is_err());
     }
 
@@ -205,7 +230,7 @@ mod tests {
         };
         let v2 = wrap_dek_v2(&dek, "v2pw", PBKDF2_ITER_V2, WRAP_PREFIX_V2).unwrap();
         assert_eq!(wrap_version(&v2), Some(2));
-        assert_eq!(unwrap_dek(&v2, "v2pw").unwrap(), dek);
+        assert_eq!(&*unwrap_dek(&v2, "v2pw").unwrap(), &dek);
         assert!(unwrap_dek(&v2, "wrongpw").is_err());
     }
 
@@ -220,14 +245,14 @@ mod tests {
             k
         };
         let v2 = wrap_dek_v2(&dek, "pw123456", PBKDF2_ITER_V2, WRAP_PREFIX_V2).unwrap();
-        assert_eq!(unwrap_dek(&v2, "pw123456").unwrap(), dek);
+        assert_eq!(unwrap_dek(&v2, "pw123456").unwrap().as_slice(), dek);
         // 迁移（调用方语义：解锁成功 → wrap_dek 重包裹）
         let migrated = wrap_dek(&dek, "pw123456").unwrap();
         assert_eq!(wrap_version(&migrated), Some(3));
-        assert_eq!(unwrap_dek(&migrated, "pw123456").unwrap(), dek);
+        assert_eq!(&*unwrap_dek(&migrated, "pw123456").unwrap(), &dek);
         assert!(unwrap_dek(&migrated, "wrongpw").is_err());
         // 旧 v2 在迁移后仍可解（向后兼容读）
-        assert_eq!(unwrap_dek(&v2, "pw123456").unwrap(), dek);
+        assert_eq!(&*unwrap_dek(&v2, "pw123456").unwrap(), &dek);
     }
 
     #[test]
@@ -242,11 +267,11 @@ mod tests {
         let legacy = wrap_dek_v2(&dek, "oldpw", PBKDF2_ITER, WRAP_PREFIX).unwrap();
         assert!(legacy.starts_with(WRAP_PREFIX));
         assert_eq!(wrap_version(&legacy), Some(1));
-        assert_eq!(unwrap_dek(&legacy, "oldpw").unwrap(), dek);
+        assert_eq!(&*unwrap_dek(&legacy, "oldpw").unwrap(), &dek);
         // 迁移：同 DEK 重包裹为 v3 后仍可解
         let migrated = wrap_dek(&dek, "oldpw").unwrap();
         assert_eq!(wrap_version(&migrated), Some(3));
-        assert_eq!(unwrap_dek(&migrated, "oldpw").unwrap(), dek);
+        assert_eq!(&*unwrap_dek(&migrated, "oldpw").unwrap(), &dek);
     }
 
     #[test]

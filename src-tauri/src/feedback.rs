@@ -3,7 +3,7 @@
  * ct  = AES-256-GCM(fbEncKey, nonce, 明文JSON)
  * mac = HMAC-SHA256(fbMacKey, `${ts}.${nonce}.${ct}.${tag}`)
  * fbEncKey = HMAC-SHA256(master,"enc")、fbMacKey = HMAC-SHA256(master,"mac")
- * （与官网 api/feedback/common.php 完全一致；主密钥复用 update-keys.json） */
+ * （与官网 api/feedback/common.php 完全一致；主密钥与升级通道同源，构建期嵌入） */
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
@@ -44,7 +44,7 @@ pub async fn upload_attachment(path: String) -> Result<Value, String> {
         .ok_or("仅支持 PNG/JPEG/GIF/WebP 图片文件")?
         .to_string();
 
-    let master = crate::updater::load_master(&crate::configstate::default_base_dir())?;
+    let master = crate::updater::load_master()?;
     let enc_key = hmac_sha256(&master, b"enc");
     let mac_key = hmac_sha256(&master, b"mac");
     let ts = std::time::SystemTime::now()
@@ -146,8 +146,9 @@ pub async fn submit(
             .ok_or("payload 必须是对象")?
             .insert("systemInfo".into(), collect_system_info(ver));
     }
-    // 主密钥（复用 update-keys.json）
-    // 密钥来源与升级一致：exe 同目录文件优先，否则构建期嵌入密钥
+    // 主密钥（与升级通道同源，构建期嵌入）
+    // 密钥来源与升级一致：构建期嵌入密钥（R-20261203-002/S-01：exe 同目录
+    // update-keys.json 已退役，文件归档于 secrets-vault，仅构建期注入）
     let envelope = build_envelope(&payload)?;
 
     // POST（阻塞客户端放线程池）
@@ -156,7 +157,7 @@ pub async fn submit(
 
 /// v5.1.0：信封加密（反馈/统计通道共用）——AES-256-GCM 明文 + HMAC-SHA256 时效签名
 pub(crate) fn build_envelope(payload: &Value) -> Result<Value, String> {
-    let master = crate::updater::load_master(&crate::configstate::default_base_dir())?;
+    let master = crate::updater::load_master()?;
 
     let enc_key = hmac_sha256(&master, b"enc");
     let mac_key = hmac_sha256(&master, b"mac");

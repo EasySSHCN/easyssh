@@ -45,3 +45,9 @@ harmony/ohos/
 网站端/
 release-backup/
 harmony/.e2test/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# graft's local repository settings — not committed.
+/.graft/

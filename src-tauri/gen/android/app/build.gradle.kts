@@ -15,6 +15,14 @@ val tauriProperties = Properties().apply {
 }
 
 android {
+    signingConfigs {
+        create("release") {
+            storeFile = file("D:/android-sign/release.keystore")
+            storePassword = "easyrelease2026"
+            keyAlias = "easyrelease"
+            keyPassword = "easyrelease2026"
+        }
+    }
     compileSdk = 37
     namespace = "cn.easyssh.app"
     defaultConfig {
@@ -46,6 +54,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
             optimization {
                enable = true
             }

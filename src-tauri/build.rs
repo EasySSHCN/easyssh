@@ -11,7 +11,11 @@ fn main() {
         .unwrap_or(0);
     println!("cargo:rustc-env=EASYSSH_BUILD_ID={build_id}");
 
-    // 嵌入升级主密钥（官方构建携带；公开构建无密钥文件时嵌入空串）
+    // 嵌入升级主密钥（官方构建携带；公开构建无密钥文件时嵌入空串）。
+    // R-20261203-002/S-01：update-keys.json 从现役部署形态退役——不再放仓库根/
+    // exe 同目录（部署形态零密钥文件），密钥文件归档于 secrets-vault/easyssh/；
+    // 构建注入途径（按序）：① EASYSSH_UPDATE_KEYS 环境变量；② secrets-vault
+    // 归档路径（相对 src-tauri 上两级/上三级工作区）。均不存在 → 空串（公开构建）。
     let mut content = String::new();
     if let Ok(p) = std::env::var("EASYSSH_UPDATE_KEYS") {
         if let Ok(s) = std::fs::read_to_string(&p) {
@@ -19,8 +23,13 @@ fn main() {
         }
     }
     if content.trim().is_empty() {
-        for p in ["../../update-keys.json", "../update-keys.json", "update-keys.json"] {
-            if let Ok(s) = std::fs::read_to_string(p) {
+        let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+        let mf = std::path::Path::new(&manifest);
+        for p in [
+            mf.join("../../secrets-vault/easyssh/update-keys.json"),
+            mf.join("../../../secrets-vault/easyssh/update-keys.json"),
+        ] {
+            if let Ok(s) = std::fs::read_to_string(&p) {
                 if !s.trim().is_empty() {
                     content = s;
                     break;

@@ -368,7 +368,7 @@ pub fn run() {
         last_downloaded: Mutex::new(None),
         settings_api_base: Mutex::new(String::new()),
         sig_verified: Mutex::new(false),
-        sig_legacy: Mutex::new(false),
+        // R-20261203-002/S-01：sig_legacy 已移除（v4 老通道兼容窗口关闭）
         active_master: Mutex::new(None),
     });
 

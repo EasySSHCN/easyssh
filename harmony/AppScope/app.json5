@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "cn.easyssh.app",
     "vendor": "easyssh",
-    "versionCode": 5021000,
-    "versionName": "5.2.10",
+    "versionCode": 5030100,
+    "versionName": "5.3.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

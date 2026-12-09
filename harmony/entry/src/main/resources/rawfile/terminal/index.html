@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>EasySSH 终端</title>
+<title>EasySSH</title>
 <link rel="stylesheet" href="./xterm.css">
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #0a0f14; overflow: hidden; }
@@ -32,13 +32,111 @@
 </style>
 </head>
 <body>
-<div id="bar"><span id="dot"></span><span id="stext">初始化…</span><span id="rt"></span></div>
+<div id="bar"><span id="dot"></span><span id="stext"></span><span id="rt"></span></div>
 <div id="term-wrap"></div>
 <script src="./xterm.js"></script>
 <script src="./addon-fit.js"></script>
 <script>
 (function () {
   'use strict';
+
+  /* ---- T1 Web 层 i18n：三语言小词典（zh/en/ko；横幅/状态/欢迎行/兜底提示）。
+     运行期事件 msg（token 过期详情、OTP 引导等）由 ArkTS 侧 i18n 后透传，
+     本页词典仅承载 msg 为空时的兜底文案与固定横幅。
+     语言来源优先级：URL ?lang= → javaScriptProxy window.uilang.getLang() → 回退 en。 ---- */
+  var WEB_DICT = {
+    en: {
+      title: 'EasySSH Terminal',
+      ready: 'Initializing…',
+      w1: 'EasySSH HarmonyOS terminal · gateway tunnel passthrough mode',
+      w2: 'Channel = WSS /tunnel/<resource_id> raw SSH byte stream (binary frame passthrough).',
+      w3: 'After connect, the remote SSH protocol stream appears here (SSH-2.0 banner + binary frames).',
+      connecting: 'Connecting… logging in to gateway for short-term JWT → WSS upgrade',
+      connLine: '── gateway tunnel connecting {0} ──',
+      reconnecting: 'Auto-reconnecting ({0})…',
+      reconnLine: '── auto-reconnect ({0}) ──',
+      open: 'Tunnel established · waiting for remote byte stream',
+      openLine: '[tunnel connected]',
+      tokenDef: 'Token expired or invalid',
+      tokenDefLine: 'Token expired or invalid — reissue at gw-admin and update the config',
+      otpDef: 'Gateway requires OTP',
+      otpDefLine: 'Gateway requires OTP: fill it in on the config page and retry',
+      err: 'Error: ', errTag: '[error]',
+      closed: 'Disconnected', closedLine: '── disconnected ({0}) ──',
+      unknown: 'unknown reason',
+      closedManual: 'Disconnected manually', closedManualLine: '── disconnected (manual) ──',
+      bannerOk: 'Tunnel established · remote SSH version banner received (passthrough OK)',
+      bridgeMissing: 'Bridge not registered (easyssh unavailable)'
+    },
+    zh: {
+      title: 'EasySSH 终端',
+      ready: '初始化…',
+      w1: 'EasySSH 鸿蒙终端 · 网关隧道透传模式',
+      w2: '通道为 WSS /tunnel/<resource_id> 的 SSH 原始字节流（Binary 帧透传）。',
+      w3: '连接成功后此处显示远端 SSH 协议流（SSH-2.0 横幅 + 二进制帧）。',
+      connecting: '连接中… 登录网关换短期 JWT → WSS 升级',
+      connLine: '── 网关隧道连接中 {0} ──',
+      reconnecting: '自动重连中（{0}）…',
+      reconnLine: '── 自动重连 ({0}) ──',
+      open: '隧道已建立 · 等待远端字节流',
+      openLine: '[隧道已连接]',
+      tokenDef: 'Token 已过期或无效',
+      tokenDefLine: 'Token 已过期或无效——请到 gw-admin 重新签发后更新配置',
+      otpDef: '网关要求 OTP',
+      otpDefLine: '网关要求 OTP：请回配置页填写后重试',
+      err: '错误: ', errTag: '[错误]',
+      closed: '已断开', closedLine: '── 已断开 ({0}) ──',
+      unknown: '未知原因',
+      closedManual: '已手动断开', closedManualLine: '── 已断开 (手动) ──',
+      bannerOk: '隧道已建立 · 已收到远端 SSH 版本横幅（字节流透传正常）',
+      bridgeMissing: '桥未注册（easyssh 不可用）'
+    },
+    ko: {
+      title: 'EasySSH 터미널',
+      ready: '초기화 중…',
+      w1: 'EasySSH HarmonyOS 터미널 · 게이트웨이 터널 투과 모드',
+      w2: '채널 = WSS /tunnel/<resource_id>의 SSH 원본 바이트 스트림 (Binary 프레임 투과).',
+      w3: '연결 성공 후 여기에 원격 SSH 프로토콜 스트림이 표시됩니다 (SSH-2.0 배너 + 바이너리 프레임).',
+      connecting: '연결 중… 게이트웨이 로그인으로 단기 JWT 교환 → WSS 업그레이드',
+      connLine: '── 게이트웨이 터널 연결 중 {0} ──',
+      reconnecting: '자동 재연결 중 ({0})…',
+      reconnLine: '── 자동 재연결 ({0}) ──',
+      open: '터널 구성 완료 · 원격 바이트 스트림 대기 중',
+      openLine: '[터널 연결됨]',
+      tokenDef: '토큰 만료 또는 무효',
+      tokenDefLine: '토큰 만료 또는 무효 — gw-admin에서 재발급 후 설정을 갱신하세요',
+      otpDef: '게이트웨이 OTP 요구',
+      otpDefLine: '게이트웨이 OTP 요구: 설정 페이지에서 입력 후 재시도하세요',
+      err: '오류: ', errTag: '[오류]',
+      closed: '연결 끊김', closedLine: '── 연결 끊김 ({0}) ──',
+      unknown: '알 수 없는 원인',
+      closedManual: '수동으로 연결 끊김', closedManualLine: '── 연결 끊김 (수동) ──',
+      bannerOk: '터널 구성 완료 · 원격 SSH 버전 배너 수신 (바이트 스트림 투과 정상)',
+      bridgeMissing: '브리지 미등록 (easyssh 사용 불가)'
+    }
+  };
+
+  var lang = 'en';
+  try {
+    var q = location.search.match(/[?&]lang=(zh|en|ko)/);
+    if (q) {
+      lang = q[1];
+    } else if (window.uilang && window.uilang.getLang) {
+      lang = window.uilang.getLang() || 'en';
+    }
+  } catch (e) { lang = 'en'; }
+  var T = WEB_DICT[lang] || WEB_DICT.en;
+  function L(key, args) {
+    var s = T[key];
+    if (s === undefined) { s = WEB_DICT.en[key] || key; }
+    if (args) {
+      for (var i = 0; i < args.length; i++) { s = s.split('{' + i + '}').join(args[i]); }
+    }
+    return s;
+  }
+  document.documentElement.lang = lang;
+  document.title = L('title');
+
   var term = new Terminal({
     fontFamily: '"HarmonyOS Sans Mono", Cascadia Mono, Consolas, "Courier New", monospace',
     fontSize: 14,
@@ -56,9 +154,10 @@
     }
   });
   term.open(document.getElementById('term-wrap'));
-  term.write('\x1b[90mEasySSH 鸿蒙终端 · 网关隧道透传模式\x1b[0m\r\n');
-  term.write('\x1b[90m通道为 WSS /tunnel/<resource_id> 的 SSH 原始字节流（Binary 帧透传）。\x1b[0m\r\n');
-  term.write('\x1b[90m连接成功后此处显示远端 SSH 协议流（SSH-2.0 横幅 + 二进制帧）。\x1b[0m\r\n\r\n');
+  document.getElementById('stext').textContent = L('ready');
+  term.write('\x1b[90m' + L('w1') + '\x1b[0m\r\n');
+  term.write('\x1b[90m' + L('w2') + '\x1b[0m\r\n');
+  term.write('\x1b[90m' + L('w3') + '\x1b[0m\r\n\r\n');
 
   var dotEl = document.getElementById('dot');
   var stEl = document.getElementById('stext');
@@ -78,45 +177,45 @@
   window.__gwState = function (state, msg) {
     if (state === 'connecting') {
       openFlag = false;
-      setState('conn', '连接中… 登录网关换短期 JWT → WSS 升级');
+      setState('conn', L('connecting'));
       term.reset();
-      term.write('\x1b[90m── 网关隧道连接中 ' + (msg || '') + ' ──\x1b[0m\r\n');
+      term.write('\x1b[90m' + L('connLine', [msg || '']) + '\x1b[0m\r\n');
     } else if (state === 'reconnecting') {
       openFlag = false;
-      setState('conn', '自动重连中（' + msg + '）…');
+      setState('conn', L('reconnecting', [msg]));
       term.reset();
-      term.write('\x1b[90m── 自动重连 (' + msg + ') ──\x1b[0m\r\n');
+      term.write('\x1b[90m' + L('reconnLine', [msg]) + '\x1b[0m\r\n');
     } else if (state === 'open') {
       openFlag = true;
       bannerSeen = false;
-      setState('ok', '隧道已建立 · ' + '等待远端字节流');
+      setState('ok', L('open'));
       term.reset();
-      term.write('\x1b[32m[隧道已连接]\x1b[0m\r\n');
+      term.write('\x1b[32m' + L('openLine') + '\x1b[0m\r\n');
     } else if (state === 'error-token') {
       openFlag = false;
-      setState('err', msg || 'Token 已过期或无效');
+      setState('err', msg || L('tokenDef'));
       term.reset();
-      term.write('\x1b[31m── ' + (msg || 'Token 已过期或无效——请到 gw-admin 重新签发后更新配置') + ' ──\x1b[0m\r\n');
+      term.write('\x1b[31m── ' + (msg || L('tokenDefLine')) + ' ──\x1b[0m\r\n');
     } else if (state === 'otp-required') {
       openFlag = false;
-      setState('err', msg || '网关要求 OTP');
+      setState('err', msg || L('otpDef'));
       term.reset();
-      term.write('\x1b[31m── ' + (msg || '网关要求 OTP：请回配置页填写后重试') + ' ──\x1b[0m\r\n');
+      term.write('\x1b[31m── ' + (msg || L('otpDefLine')) + ' ──\x1b[0m\r\n');
     } else if (state === 'error') {
       openFlag = false;
-      setState('err', '错误: ' + msg);
+      setState('err', L('err') + msg);
       term.reset();
-      term.write('\x1b[31m[错误] ' + msg + '\x1b[0m\r\n');
+      term.write('\x1b[31m' + L('errTag') + ' ' + msg + '\x1b[0m\r\n');
     } else if (state === 'closed') {
       openFlag = false;
-      setState('off', '已断开' + (msg ? ': ' + msg : ''));
+      setState('off', L('closed') + (msg ? ': ' + msg : ''));
       term.reset();
-      term.write('\x1b[33m── 已断开 (' + (msg || '未知原因') + ') ──\x1b[0m\r\n');
+      term.write('\x1b[33m' + L('closedLine', [msg || L('unknown')]) + '\x1b[0m\r\n');
     } else if (state === 'closed-manual') {
       openFlag = false;
-      setState('off', '已手动断开');
+      setState('off', L('closedManual'));
       term.reset();
-      term.write('\x1b[33m── 已断开 (手动) ──\x1b[0m\r\n');
+      term.write('\x1b[33m' + L('closedManualLine') + '\x1b[0m\r\n');
     }
   };
 
@@ -134,7 +233,7 @@
         for (var k = 0; k < Math.min(arr.length, 16); k++) { head += String.fromCharCode(arr[k]); }
         if (head.indexOf('SSH-') === 0) {
           bannerSeen = true;
-          setState('ok', '隧道已建立 · 已收到远端 SSH 版本横幅（字节流透传正常）');
+          setState('ok', L('bannerOk'));
         }
       }
       term.write(arr);
@@ -202,7 +301,7 @@
     fit();
     setTimeout(function () {
       if (window.easyssh && window.easyssh.connect) { window.easyssh.connect(); }
-      else { setState('err', '桥未注册（easyssh 不可用）'); }
+      else { setState('err', L('bridgeMissing')); }
     }, 400);
   });
   // ArkWeb load 已触发时兜底（脚本在 body 尾部，load 可能已过）

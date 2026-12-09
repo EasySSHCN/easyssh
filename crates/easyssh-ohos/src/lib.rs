@@ -38,8 +38,9 @@ pub fn version() -> String {
 fn run_core_selftest() -> Result<(), String> {
     let dek = [0x51u8; 32];
     let wrapped = easyssh_core::crypto::wrap_dek(&dek, "poc-passphrase")?;
+    // R-20261203-002/S-02：unwrap_dek 返回 Zeroizing<Vec<u8>>（drop 自动清零）
     let unwrapped = easyssh_core::crypto::unwrap_dek(&wrapped, "poc-passphrase")?;
-    if unwrapped != dek {
+    if unwrapped.as_slice() != dek {
         return Err("wrap/unwrap roundtrip mismatch".into());
     }
     Ok(())

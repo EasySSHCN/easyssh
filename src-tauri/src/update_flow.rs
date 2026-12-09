@@ -17,11 +17,11 @@ pub struct UpdateState {
     pub settings_api_base: Mutex<String>,
     /// v5(M1)/F-M1-01：本次升级清单的 Ed25519 验签是否通过（complete 阶段兜底复查）
     pub sig_verified: Mutex<bool>,
-    /// 清单为 v4 老格式（无 ed25519 字段，兼容窗口放行）
-    pub sig_legacy: Mutex<bool>,
     /// v5.1.2/R-20261111-001 Phase B：本轮 check_update 命中的升级主密钥
     /// （双密钥探测：新 master 优先 / master_prev 回退；下载解密必须用同一把）
     pub active_master: Mutex<Option<Vec<u8>>>,
+    // R-20261203-002/S-01：sig_legacy 字段已移除——v4 老通道兼容窗口关闭，
+    // 缺 ed25519 字段的清单在 check 阶段即被拒绝，不存在「legacy 放行」状态。
 }
 
 fn emit_event(app: &AppHandle, event: &str, payload: Value) {
@@ -44,7 +44,7 @@ fn api_base_of(state: &UpdateState) -> String {
 /// 检查更新（返回 3.x 渲染端兼容的结果对象，并缓存为 last）
 pub async fn do_check(state: &UpdateState, app: &AppHandle) -> Result<Value, String> {
     emit_event(app, "checking", json!({ "manual": true }));
-    let masters = updater::load_masters(&state.base_dir)?;
+    let masters = updater::load_masters();
     let base = api_base_of(state);
     let (manifest, master_idx, download_ticket) = updater::check_update(&base, &masters).await?;
     // 记录命中的密钥：本轮下载解密必须用同一把（双密钥轮换过渡窗口）
@@ -59,7 +59,8 @@ pub async fn do_check(state: &UpdateState, app: &AppHandle) -> Result<Value, Str
     }
     // v5(M1)/F-M1-01：清单（信封解密后）强制 Ed25519 验签——签名无效直接中止本轮升级
     // v5(M2)/任务二：验签失败在 stderr 之外持久化写入 cfgDir/update.log（M1 验收闭环）
-    let (sig_verified, sig_legacy) = match updater::verify_manifest_signature(&manifest) {
+    // R-20261203-002/S-01：无 ed25519 字段（v4 老信封清单）同样在此被拒绝（无回落分支）
+    let sig_verified = match updater::verify_manifest_signature(&manifest) {
         Ok(v) => v,
         Err(e) => {
             update_log(&state.base_dir, "VERIFY_FAILED", &e);
@@ -67,7 +68,6 @@ pub async fn do_check(state: &UpdateState, app: &AppHandle) -> Result<Value, Str
         }
     };
     *state.sig_verified.lock() = sig_verified;
-    *state.sig_legacy.lock() = sig_legacy;
     let current = current_version();
     let latest = manifest
         .get("latestVersion")
@@ -78,10 +78,7 @@ pub async fn do_check(state: &UpdateState, app: &AppHandle) -> Result<Value, Str
     update_log(
         &state.base_dir,
         "CHECK_OK",
-        &format!(
-            "latest={} current={} sigVerified={} sigLegacy={}",
-            latest, current, sig_verified, sig_legacy
-        ),
+        &format!("latest={} current={} sigVerified={}", latest, current, sig_verified),
     );
     let eligible = updater::cmp_version(&latest, updater::MIN_UPGRADE_VERSION) != std::cmp::Ordering::Less
         && updater::cmp_version(&latest, &current) == std::cmp::Ordering::Greater;
@@ -117,7 +114,6 @@ pub async fn do_check(state: &UpdateState, app: &AppHandle) -> Result<Value, Str
             "checkedAt": chrono_utc(),
             "tempResident": false,
             "sigVerified": sig_verified,
-            "sigLegacy": sig_legacy,
             "sigFp": updater::OTA_PUBKEY_FP,
         })
     } else {
@@ -211,7 +207,7 @@ pub async fn do_download(state: &UpdateState, app: &AppHandle, entry: &Value) ->
     // 未曾 check（异常路径）时退回主密钥
     let master = match state.active_master.lock().clone() {
         Some(m) => m,
-        None => updater::load_master(&state.base_dir)?,
+        None => updater::load_master()?,
     };
     let base = api_base_of(state);
     let file = entry

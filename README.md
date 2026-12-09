@@ -22,6 +22,11 @@ EasySSH v5 是 [EasySSH v4](https://github.com/EasySSHCN/easyssh)（Rust + Tauri
 
 ## 版本更新历史记录
 
+### v5.3.1 (2026-12-09)
+- **鸿蒙五项增强+三项加固验收+四语言 i18n 化（SFTP 双向/PPK v2-v3 加密/重连全序列实测/known_hosts 管理 UI/网关模式私钥/passphrase）**（R-20261203-001）：【开发状态】当日完成并模拟器端到端验收：①三项加固验收全过（known_hosts 指纹三态+私钥 root 登录+ARC 断线重连 4.05s，报告 H3-HARDENING-VERIFY-REPORT.md）；②五项增强（E1 网关模式私钥 root 后端登录/E2 passphrase 正误双验/E3 PPK v2-v3 登录+加密版全实现（v2 SHA1 链 KDF+v3 Argon2id，cargo test 10/10 Python 交叉向量，顺带修复未加密路径与真实 PuTTYgen 格式兼容）/E4…
+- **P0 安全收尾双项：OTA Ed25519 全量切换+对称信封退役（S-01）+ config.key DPAPI 绑定与 zeroize（S-02）**（R-20261203-002）：UPGRADE-PLAN.md §3.1/§3.2 自评遗留：①update-keys.json 对称信封『挡不住服务端沦陷』，ota_sign.rs 已实现 manifest ed25519 字段但缺字段时仍回落 v4 老通道；②config.key 为裸 32B DEK 落盘，config.json+config.key 拷走即可解密全部保存密码。
+- **OTA 换钥防断代代码化：Ed25519 双公钥过渡（R4 预案落地）+ master 切换前置清单（四项目断代排查产出）**（R-20261209-001）：【排查实证 2026-12-09，证据 EasySSH/.trail/learnings】①现网零断代：update 通道仍以旧 master（tools/update-keys.json 2026-10-28 原钥；/www/wwwroot/data/update-keys.json 11-22 仅迁位）密封静态信封，11-12 预留的「窗口结束切换」从未执行；Ed25519 OTA_PUBKEY_B64（XjWJX759…，指纹 48fa5a439c7dc385）自 8ddc62e v5.0.0 引入从未轮换（…
+
 ### v5.3.0 (2026-12-03)
 - **改进：目录品牌化统一（R-20261128-004）**——easyssh-agent → EasySSH-agent、easyssh-gateway → EasySSH-gateway，目录名大小写与品牌一致；活跃脚本引用同步修正（build-v4-local.ps1 / push-release.ps1 / release-check.ps1 / easyssh-dr.sh / repo-sync.sh），改名后全量构建自检通过；crate 包名等编译器标识按惯例保留小写，dist 构建产物路径本已符合统一口径
 - **新增：移动端版本号跟随制策略（R-20261202-001）**——Android/HarmonyOS versionName 恒等于最近一次桌面发布版本（首发对齐 5.2.10），此后桌面每次发版移动端同步 bump 同版本号并重新构建；versionCode 统一派生公式 major×1000000 + minor×10000 + patch×100 + 端内子流水（5.2.10 → 5021000，端内严格单调递增）；包名复用桌面 identifier cn.easyssh.app；APK/HAP 与桌面产物同目录归档（软件端\v<版本>\产物\）
@@ -509,7 +514,7 @@ cargo build
 powershell -ExecutionPolicy Bypass -File scripts\build-v4-local.ps1
 ```
 
-`tools/`（NSIS、MinGit）与 `update-keys.json` 为本机构建私有数据，不入库。
+`tools/`（NSIS、MinGit）为本机构建私有数据，不入库。升级主密钥文件 `update-keys.json` 已从部署形态退役（R-20261203-002/S-01）：不放入仓库/发布包/exe 同目录，归档于本机 `secrets-vault\easyssh\`，构建期经 `EASYSSH_UPDATE_KEYS` 环境变量或 secrets-vault 归档路径注入（见 `src-tauri/build.rs`）。
 
 ## 与 v4 的关系
 

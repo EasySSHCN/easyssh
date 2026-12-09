@@ -15,6 +15,7 @@ import { GatewayBridge } from '../gateway/GatewayBridge';
 import { ConfigPage } from './ConfigPage';
 import { getSecure } from '../common/securestore';
 import { t } from '../common/i18n';
+import { UiLangProxy } from '../common/ui-lang';
 
 const PREF_NAME = 'gateway_cfg';
 const TAG = 'easyssh-index';
@@ -71,6 +72,8 @@ struct TerminalScreen {
   private mqListener: mediaquery.MediaQueryListener | null = null;
   controller: webview.WebviewController = new webview.WebviewController();
   private bridge: GatewayBridge = new GatewayBridge(this.controller);
+  // T1 Web 层 i18n：javaScriptProxy 同步语言桥（GatewayBridge 数据面不动，独立只读对象）
+  private uiLang: UiLangProxy = new UiLangProxy();
 
   aboutToAppear(): void {
     const ctx = getContext(this) as common.UIAbilityContext;
@@ -187,6 +190,12 @@ struct TerminalScreen {
           object: this.bridge,
           name: 'easyssh',
           methodList: ['connect', 'disconnect', 'sendB64', 'ping'],
+          controller: this.controller
+        })
+        .javaScriptProxy({
+          object: this.uiLang,
+          name: 'uilang',
+          methodList: ['getLang'],
           controller: this.controller
         })
         .javaScriptAccess(true)

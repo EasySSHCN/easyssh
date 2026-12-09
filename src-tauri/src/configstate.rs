@@ -3,14 +3,16 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
 
 use easyssh_core::config::{Config, ConfigStore};
 use easyssh_core::crypto::{unwrap_dek, wrap_dek};
 
-/// 主密码状态（与 3.x 一致）：已解包 DEK（内存）/ 连续失败计数
+/// 主密码状态（与 3.x 一致）：已解包 DEK（内存）/ 连续失败计数。
+/// R-20261203-002/S-02：内存中的 DEK 用 Zeroizing 持有——替换/drop 时自动清零。
 pub struct ConfigState {
     pub store: ConfigStore,
-    unwrapped: Mutex<Option<Vec<u8>>>,
+    unwrapped: Mutex<Option<Zeroizing<Vec<u8>>>>,
     fail_count: Mutex<u32>,
 }
 
@@ -31,12 +33,13 @@ impl ConfigState {
         }
     }
 
-    fn dek(&self) -> Result<Vec<u8>, String> {
+    fn dek(&self) -> Result<Zeroizing<Vec<u8>>, String> {
         let g = self.unwrapped.lock().unwrap_or_else(|e| e.into_inner());
-        self.store.get_dek(g.as_deref())
+        self.store.get_dek(g.as_ref().map(|z| z.as_slice()))
     }
 
-    fn set_dek(&self, v: Option<Vec<u8>>) {
+    /// 替换内存 DEK：旧值 drop（Zeroizing）自动清零
+    fn set_dek(&self, v: Option<Zeroizing<Vec<u8>>>) {
         *self.unwrapped.lock().unwrap_or_else(|e| e.into_inner()) = v;
     }
 
@@ -45,7 +48,7 @@ impl ConfigState {
     /// 必须用内存中的 DEK 解密（与 3.x getDek 行为一致），否则渲染端拿到密文。
     pub fn load_value(&self) -> Result<Value, String> {
         let dek = self.unwrapped.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let cfg = self.store.load_with_dek(dek.as_deref())?;
+        let cfg = self.store.load_with_dek(dek.as_ref().map(|z| z.as_slice()))?;
         // v5.3/R-20261120-005(②)：网关秘密字段(gateway.password/token/otp)与顶层
         // password 同口径解密（enc:v1: + DEK；DEK 文件走 DPAPI）
         let mut sessions = cfg.sessions;

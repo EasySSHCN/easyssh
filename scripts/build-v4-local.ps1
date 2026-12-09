@@ -88,7 +88,9 @@ if (-not $zipped) { Write-Host 'zip 打包反复失败' -ForegroundColor Red; ex
 Copy-Item (Join-Path $stage 'EasySSH.exe') (Join-Path $Root "dist\EasySSH-$Version-update.exe") -Force
 
 # ---- 5.5 源码包（本机构建，替代发布机 sync.js 打包） ----
-# git archive 仅导出已跟踪文件：.gitignore 命中的 target/dist/tools(含密钥)/update-keys.json 自动排除
+# git archive 仅导出已跟踪文件：.gitignore 命中的 target/dist/tools(含密钥) 自动排除
+# R-20261203-002/S-01: update-keys.json 已从部署形态退役(归档 secrets-vault\easyssh\,
+# 构建期经 EASYSSH_UPDATE_KEYS env 或 vault 路径注入,不再放仓库根),此处排除逻辑保留兜底
 # R-20261120-009: EasySSH-gateway/ 独立源码目录已跟踪(.gitignore 不排除该目录,仅排除其密钥真件),
 # 随 git add -A 入库后自动进入本源码包；打包前先过下方 5.6 前置脱敏门禁
 $gitExe = Join-Path $Root 'tools\MinGit\cmd\git.exe'

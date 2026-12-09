@@ -1,10 +1,11 @@
 //! v5(M1)/F-M1-01：OTA 升级清单 Ed25519 非对称签名与验签。
 //!
-//! 设计要点（见 docs/v5/产品开发手册.md §3.1、S-OTA-01）：
+//! 设计要点（见 docs/v5/产品开发手册.md §3.1、S-OTA-01；R-20261203-002/S-01 收口）：
 //! - 签名对象是升级清单中 exe 条目的关键字段（规范化字符串），即间接覆盖安装包
 //!   SHA-256 摘要；私钥仅发布机持有，公钥编译期嵌入客户端（见 src-tauri/src/updater.rs）。
-//! - 清单新增 `ed25519` 字段（64 字节签名的 base64）；无该字段时进入 v4 老通道
-//!   兼容窗口（警告但放行），5.0 正式版起强制（调用方按 `strict` 控制）。
+//! - 清单新增 `ed25519` 字段（64 字节签名的 base64）；R-20261203-002/S-01 起 v4
+//!   老通道兼容窗口关闭——缺该字段的清单由调用方（updater）一律明确拒绝并提示
+//!   手动下载，绝无回落分支。
 //! - 规范化消息版本 V1，字段缺失/类型不符直接报错，绝不静默放行。
 //!
 //! 本模块不执行网络操作，纯数据签名/验签，客户端与离线签名工具共用同一实现。
@@ -92,7 +93,8 @@ pub fn parse_manifest_fields(manifest: &serde_json::Value) -> Result<OtaManifest
 }
 
 /// 读取清单中的签名值（64 字节签名的 base64）；清单无签名字段返回 Ok(None)
-/// （调用方据此进入 v4 兼容窗口或按 strict 拒绝）。
+/// （R-20261203-002/S-01 起调用方一律对 None 明确拒绝并提示手动下载——
+/// v4 老通道兼容窗口已关闭，本函数保留 Option 返回仅为区分「缺字段」与「字段非法」）。
 pub fn manifest_signature(manifest: &serde_json::Value) -> Result<Option<Vec<u8>>, String> {
     match manifest.get(OTA_SIG_FIELD) {
         None => Ok(None),
@@ -217,7 +219,8 @@ mod tests {
         assert_eq!(parsed, f);
         let s = manifest_signature(&manifest).unwrap().unwrap();
         assert!(verify_manifest(&parsed, &s, &pk).is_ok());
-        // 无签名字段 → None（兼容窗口判定依据）
+        // 无签名字段 → None（R-20261203-002/S-01：调用方对 None 一律明确拒绝，
+        // 不再有兼容窗口放行；此处仅断言本函数的判别行为）
         let mut legacy = manifest.clone();
         legacy.as_object_mut().unwrap().remove(OTA_SIG_FIELD);
         assert!(manifest_signature(&legacy).unwrap().is_none());

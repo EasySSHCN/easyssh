@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>EasySSH H2 终端</title>
+<title>EasySSH H2</title>
 <link rel="stylesheet" href="./xterm.css">
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #0a0f14; overflow: hidden; }
@@ -32,13 +32,93 @@
 </style>
 </head>
 <body>
-<div id="bar"><span id="dot"></span><span id="stext">H2 直连模式 · 等待连接指令</span><span id="rt"></span></div>
+<div id="bar"><span id="dot"></span><span id="stext"></span><span id="rt"></span></div>
 <div id="term-wrap"></div>
 <script src="./xterm.js"></script>
 <script src="./addon-fit.js"></script>
 <script>
 (function () {
   'use strict';
+
+  /* ---- T1 Web 层 i18n：三语言小词典（zh/en/ko；横幅/状态/欢迎行）。
+     运行期事件 msg 由 ArkTS 侧 i18n 后透传，不在本页翻译。
+     语言来源优先级：URL ?lang= → javaScriptProxy window.uilang.getLang()
+     （页面脚本执行前注入，同步可用，见 common/ui-lang.ets）→ 回退 en。 ---- */
+  var WEB_DICT = {
+    en: {
+      title: 'EasySSH H2 Terminal',
+      ready: 'H2 direct mode · waiting for connect',
+      w1: 'EasySSH H2 · local SSH direct (russh @ napi-ohos)',
+      w2: 'Tap "Connect" on the ArkTS side to start the session; MOTD/prompt will appear here.',
+      connDetail: 'TCP/KEX/password auth (russh)',
+      connecting: 'Connecting… ', tagConn: '[connecting]',
+      open: 'Connected · pty/shell established', openLine: '[connected · shell ready]',
+      lost: '── connection lost · ', reconFail: '[reconnect attempt failed]',
+      reconnBanner: 'Reconnected (attempt {0}) · shell rebuilt',
+      reconnLine: '── reconnected (attempt {0}) · shell rebuilt · history kept ──',
+      fpOk: 'Host fingerprint captured and trusted',
+      fpLine: '[i] First connect: fingerprint captured and trusted {0} (known_hosts)',
+      err: 'Error: ', errTag: '[error]',
+      closed: 'Disconnected', closedLine: '── disconnected ({0}) ──',
+      unknown: 'unknown reason'
+    },
+    zh: {
+      title: 'EasySSH H2 终端',
+      ready: 'H2 直连模式 · 等待连接指令',
+      w1: 'EasySSH H2 · 本机 SSH 直连（russh @ napi-ohos）',
+      w2: '点击 ArkTS 侧「连接」后建立会话；MOTD/提示符将显示在此处。',
+      connDetail: 'TCP/KEX/口令认证（russh）',
+      connecting: '连接中… ', tagConn: '[连接中]',
+      open: '已连接 · pty/shell 已建立', openLine: '[已连接 · shell 就绪]',
+      lost: '── 连接断开 · ', reconFail: '[重连尝试失败]',
+      reconnBanner: '已重连（第 {0} 次）· shell 已重建',
+      reconnLine: '── 已重连（第 {0} 次）· shell 已重建 · 历史已保留 ──',
+      fpOk: '已采集并信任主机指纹',
+      fpLine: '[i] 首次连接：已采集并信任主机指纹 {0}（known_hosts）',
+      err: '错误: ', errTag: '[错误]',
+      closed: '已断开', closedLine: '── 已断开 ({0}) ──',
+      unknown: '未知原因'
+    },
+    ko: {
+      title: 'EasySSH H2 터미널',
+      ready: 'H2 직접 연결 모드 · 연결 명령 대기 중',
+      w1: 'EasySSH H2 · 로컬 SSH 직접 연결 (russh @ napi-ohos)',
+      w2: 'ArkTS 측 「연결」을 누르면 세션이 시작되며, MOTD/프롬프트가 여기에 표시됩니다.',
+      connDetail: 'TCP/KEX/비밀번호 인증 (russh)',
+      connecting: '연결 중… ', tagConn: '[연결 중]',
+      open: '연결됨 · pty/shell 구성 완료', openLine: '[연결됨 · shell 준비]',
+      lost: '── 연결 끊김 · ', reconFail: '[재연결 시도 실패]',
+      reconnBanner: '재연결됨 ({0}회째) · shell 재구성 완료',
+      reconnLine: '── 재연결됨 ({0}회째) · shell 재구성 완료 · 기록 보존 ──',
+      fpOk: '호스트 지문 수집 및 신뢰 완료',
+      fpLine: '[i] 첫 연결: 호스트 지문 수집 및 신뢰 완료 {0} (known_hosts)',
+      err: '오류: ', errTag: '[오류]',
+      closed: '연결 끊김', closedLine: '── 연결 끊김 ({0}) ──',
+      unknown: '알 수 없는 원인'
+    }
+  };
+
+  var lang = 'en';
+  try {
+    var q = location.search.match(/[?&]lang=(zh|en|ko)/);
+    if (q) {
+      lang = q[1];
+    } else if (window.uilang && window.uilang.getLang) {
+      lang = window.uilang.getLang() || 'en';
+    }
+  } catch (e) { lang = 'en'; }
+  var T = WEB_DICT[lang] || WEB_DICT.en;
+  function L(key, args) {
+    var s = T[key];
+    if (s === undefined) { s = WEB_DICT.en[key] || key; }
+    if (args) {
+      for (var i = 0; i < args.length; i++) { s = s.split('{' + i + '}').join(args[i]); }
+    }
+    return s;
+  }
+  document.documentElement.lang = lang;
+  document.title = L('title');
+
   var term = new Terminal({
     fontFamily: '"HarmonyOS Sans Mono", Cascadia Mono, Consolas, "Courier New", monospace',
     fontSize: 14,
@@ -56,8 +136,9 @@
     }
   });
   term.open(document.getElementById('term-wrap'));
-  term.write('\x1b[90mEasySSH H2 · 本机 SSH 直连（russh @ napi-ohos）\x1b[0m\r\n');
-  term.write('\x1b[90m点击 ArkTS 侧「连接」后建立会话；MOTD/提示符将显示在此处。\x1b[0m\r\n\r\n');
+  document.getElementById('stext').textContent = L('ready');
+  term.write('\x1b[90m' + L('w1') + '\x1b[0m\r\n');
+  term.write('\x1b[90m' + L('w2') + '\x1b[0m\r\n\r\n');
 
   var dotEl = document.getElementById('dot');
   var stEl = document.getElementById('stext');
@@ -74,43 +155,43 @@
      2.2 断开状态同步 + H3 断线重连缓冲保持：
      · connecting → reset（首次连接不残留旧横幅/旧会话内容）
      · reconnecting / reconnect-fail → 不 reset（保留历史，仅追加黄字分隔行）
-     · reopened → 不 reset（绿字「已重连（第 n 次）· shell 已重建」）
-     · kh-trust → 不 reset（青字「已采集并信任主机指纹」）
-     · closed / error-token / otp-required → reset + 「── 已断开 (原因) ──」状态行
+     · reopened → 不 reset（绿字「已重连」）
+     · kh-trust → 不 reset（青字指纹采集提示）
+     · closed / error-token / otp-required → reset + 状态行
      · error → 追加红字行（HOST_KEY_MISMATCH MITM 警示等） */
   window.__ntermState = function (state, msg) {
     console.log('[nterm] state=' + state + ' len=' + (msg || '').length);
     if (state === 'connecting') {
       console.log('[nterm] RESET at connecting');
       term.reset();
-      setState('conn', '连接中… ' + (msg || 'TCP/KEX/口令认证（russh）'));
-      term.write('\x1b[33m[连接中] ' + (msg || '') + '\x1b[0m\r\n');
+      setState('conn', L('connecting') + (msg || L('connDetail')));
+      term.write('\x1b[33m' + L('tagConn') + ' ' + (msg || '') + '\x1b[0m\r\n');
     } else if (state === 'open') {
-      setState('ok', '已连接 · pty/shell 已建立');
-      term.write('\x1b[32m[已连接 · shell 就绪]\x1b[0m\r\n');
+      setState('ok', L('open'));
+      term.write('\x1b[32m' + L('openLine') + '\x1b[0m\r\n');
     } else if (state === 'reconnecting') {
       setState('conn', msg);
-      term.write('\x1b[33m── 连接断开 · ' + msg + ' ──\x1b[0m\r\n');
+      term.write('\x1b[33m' + L('lost') + msg + ' ──\x1b[0m\r\n');
     } else if (state === 'reconnect-fail') {
       setState('conn', msg);
-      term.write('\x1b[33m[重连尝试失败] ' + msg + '\x1b[0m\r\n');
+      term.write('\x1b[33m' + L('reconFail') + ' ' + msg + '\x1b[0m\r\n');
     } else if (state === 'reopened') {
-      setState('ok', '已重连（第 ' + msg + ' 次）· shell 已重建');
-      term.write('\x1b[32m── 已重连（第 ' + msg + ' 次）· shell 已重建 · 历史已保留 ──\x1b[0m\r\n');
+      setState('ok', L('reconnBanner', [msg]));
+      term.write('\x1b[32m' + L('reconnLine', [msg]) + '\x1b[0m\r\n');
     } else if (state === 'kh-trust') {
-      setState('ok', '已采集并信任主机指纹');
-      term.write('\x1b[36m[i] 首次连接：已采集并信任主机指纹 ' + msg + '（known_hosts）\x1b[0m\r\n');
+      setState('ok', L('fpOk'));
+      term.write('\x1b[36m' + L('fpLine', [msg]) + '\x1b[0m\r\n');
     } else if (state === 'error') {
-      setState('err', '错误: ' + msg);
-      term.write('\x1b[31m[错误] ' + msg + '\x1b[0m\r\n');
+      setState('err', L('err') + msg);
+      term.write('\x1b[31m' + L('errTag') + ' ' + msg + '\x1b[0m\r\n');
     } else if (state === 'error-token' || state === 'otp-required') {
       term.reset();
       setState('err', msg);
       term.write('\x1b[31m── ' + msg + ' ──\x1b[0m\r\n');
     } else if (state === 'closed') {
       term.reset();
-      setState('off', '已断开' + (msg ? ': ' + msg : ''));
-      term.write('\x1b[33m── 已断开 (' + (msg || '未知原因') + ') ──\x1b[0m\r\n');
+      setState('off', L('closed') + (msg ? ': ' + msg : ''));
+      term.write('\x1b[33m' + L('closedLine', [msg || L('unknown')]) + '\x1b[0m\r\n');
     }
   };
 

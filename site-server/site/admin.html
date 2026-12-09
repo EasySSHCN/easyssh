@@ -481,7 +481,8 @@
         </div>
 
         <div class="admin-tabs" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="on" data-tab="stats">📊 客户端统计</button>
+          <button type="button" data-tab="abevents">🛡 登录防护</button>
+        <button type="button" class="on" data-tab="stats">📊 客户端统计</button>
           <button type="button" data-tab="feedback">💬 使用反馈</button>
           <button type="button" data-tab="visit">📈 官网访客统计</button>
           <button type="button" data-tab="updates">🚀 官网更新记录</button>
@@ -492,6 +493,10 @@
         </div>
 
         <!-- ============ 统计看板 ============ -->
+        <div class="tab-panel" id="tab-abevents">
+          <div class="stats-cards" id="ab-stats-cards"></div>
+          <div id="ab-table-box"></div>
+        </div>
         <div class="tab-panel on" id="tab-stats">
           <div class="stats-cards">
             <div class="stat-card"><div class="num"><a href="javascript:void(0)" class="num-link" data-topstat="all" data-title="累计设备数明细" title="点击查看设备明细列表" id="st-total">-</a></div><div class="label">累计设备数</div></div>
@@ -617,7 +622,7 @@
               <button type="button" id="ga-refresh">刷新</button>
               <button type="button" class="ga-btn" id="ga-admin-ops" style="margin-left:12px;" title="user_ops 永久留痕：管理员级联操作（删用户/删审计/授权变更等），与内存环形审计相互独立">管理员操作日志</button>
               <button type="button" id="ga-del-selected" style="margin-left:12px;color:#ff6b6b;border:1px solid rgba(255,107,107,.5);background:transparent;border-radius:var(--radius-sm);padding:5px 12px;cursor:pointer;font:inherit;">删除选中 (0)</button>
-              <a href="gw-admin-console.html" target="_blank" rel="noopener" style="margin-left:12px;color:#34d399;text-decoration:none;" title="EasySSH 网关代下管理台（token 签发/资源管理/网关审计入口）">🖥 网关代下管理台</a>
+              <a href="gw-admin-console.html?v=20261203b" target="_blank" id="ga-console-link" style="margin-left:12px;color:#34d399;text-decoration:none;" title="EasySSH 网关代下管理台（token 签发/资源管理/网关审计入口）">🖥 网关代下管理台</a>
             </div>
           </div>
           <div id="ga-table" class="dist-card" style="margin-top:12px;padding:12px 16px;"></div>
@@ -654,7 +659,7 @@
   <!-- 页脚（v2.6.0）：版权声明 + 官网版本号。后台管理页不参与官网访客统计：本页页脚无任何打点信标,
        服务端 api/visit/track.php 的 $excluded 排除名单亦拦截 admin.html。 -->
   <footer style="margin-top:32px;padding:14px 12px 8px;text-align:center;color:var(--text-dim);font-size:13px;border-top:1px solid var(--border);">
-  <div style="padding-top:12px;text-align:center;color:var(--text-dim);font-size:13px;" class="friend-links">友情链接：<a href="https://easyrdp.cn/" target="_blank" rel="noopener">EasyRDP官网</a> · <a href="https://xdownload.cn/" target="_blank" rel="noopener">XDownload官网</a></div>
+  <div style="padding-top:12px;text-align:center;color:var(--text-dim);font-size:13px;" class="friend-links">友情链接：<a href="https://easyrdp.cn/" target="_blank" rel="noopener">EasyRDP官网</a> · <a href="https://xdownload.cn/" target="_blank" rel="noopener">XDownload官网</a> · <a href="https://jmail.cn/" target="_blank" rel="noopener">Jmail官网</a></div>
   <div style="border-top:1px solid var(--border);margin-top:12px;display:flex;justify-content:center;align-items:center;padding:14px 0 4px;">
     <span>© 2026 EasySSH Contributors · 以 <a href="https://easyssh.cn/license.html" target="_blank" rel="noopener">MIT</a> 协议开源<span id="admin-site-ver"></span> · 内部后台管理页</span>
     <a class="lang-switch" href="en/index.html" style="margin-left:16px;color:var(--text-dim);text-decoration:none;">🌐 English</a>
@@ -816,7 +821,7 @@
     function stMsg(text, isErr) { $("st-msg").textContent = text || ""; $("st-msg").style.color = isErr ? "#ff6b6b" : "#35e08a"; }
 
     /* ---------- 标签页切换(v5.1.4:记忆功能,localStorage 记住上次选择,刷新/重开默认恢复) ---------- */
-    var ADMIN_TABS = ["stats", "feedback", "visit", "updates", "gaudit"];
+    var ADMIN_TABS = ["abevents", "stats", "feedback", "visit", "updates", "gaudit"];
     function savedAdminTab() {
       var t = "";
       try { t = localStorage.getItem("admin_tab") || ""; } catch (err) {}
@@ -830,7 +835,8 @@
       document.querySelectorAll(".tab-panel").forEach(function (p) {
         p.classList.toggle("on", p.id === "tab-" + name);
       });
-      if (name === "stats") loadStats();
+      if (name === "abevents") loadAbevents();
+      else if (name === "stats") loadStats();
       else if (name === "visit") loadVisit();
       else if (name === "updates") loadUpdates();
       else if (name === "gaudit") { loadGaudit(); loadGapp(); }
@@ -848,6 +854,23 @@
        手动刷新 + 条数下拉（50/100/200），无自动轮询；localStorage('ga_limit') 持久化。
        ============================================================ */
     var GA_API = "api/gateway/audit.php";
+    /* GW-CONSOLE-LINK-20261203：显式注入站长会话到网关代下管理台新标签页，
+       不依赖浏览器对新标签页的 sessionStorage 克隆行为（跨内核表现一致）。
+       popup 被拦截时退化为当前标签页跳转（同标签页天然共享 sessionStorage）。 */
+    (function () {
+      var lk = document.getElementById("ga-console-link");
+      if (!lk) return;
+      lk.addEventListener("click", function (e) {
+        e.preventDefault();
+        var w = null;
+        try { w = window.open(lk.href, "_blank"); } catch (err) { w = null; }
+        if (!w) { location.href = lk.href; return; }
+        try {
+          w.sessionStorage.setItem("fb_user", sessionStorage.getItem("fb_user") || "");
+          w.sessionStorage.setItem("fb_token", sessionStorage.getItem("fb_token") || "");
+        } catch (err) {}
+      });
+    })();
     /* GW-GAPAGE2-20261122：抓取条数下拉已移除，固定抓取 100 条（分页在表格下方） */
     var gaLimit = 100;
     function gaMsg(text, isErr) { $("ga-msg").textContent = text || ""; $("ga-msg").style.color = isErr ? "#ff6b6b" : "#35e08a"; }
@@ -3769,23 +3792,20 @@
 
     $("login-form").addEventListener("submit", function (e) {
       e.preventDefault();
-      $("login-msg").textContent = "";
-      fbApi({
-        action: "login",
-        user: $("login-user").value.trim(),
-        pass: $("login-pass").value,
-        captchaId: captchaId,
-        captchaCode: $("login-captcha").value.trim()
-      }).then(function (j) {
-        if (!j.ok) {
-          $("login-msg").textContent = j.message || "登录失败";
-          loadCaptcha(); // 验证码一次性消费,失败后必须刷新
-          return;
-        }
-        state.user = $("login-user").value.trim(); state.token = j.token;
-        sessionStorage.setItem("fb_user", state.user); sessionStorage.setItem("fb_token", state.token);
-        enterAdmin();
-      }).catch(function () { $("login-msg").textContent = "网络错误，请重试"; loadCaptcha(); });
+      $("login-msg").textContent = "安全校验…";
+      window.ABCaptcha.ensureTicket("admin-login").then(function (abTicket) {
+        $("login-msg").textContent = "";
+        fetch("api/feedback/login.php", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "fetch", "X-AB-Ticket": abTicket }, body: JSON.stringify({ action: "login", user: $("login-user").value.trim(), pass: $("login-pass").value, captchaId: captchaId, captchaCode: $("login-captcha").value.trim() }) }).then(function (r) { return r.json(); }).then(function (j) {
+          if (!j.ok) {
+            $("login-msg").textContent = j.message || "登录失败";
+            loadCaptcha(); // 验证码一次性消费,失败后必须刷新
+            return;
+          }
+          state.user = $("login-user").value.trim(); state.token = j.token;
+          sessionStorage.setItem("fb_user", state.user); sessionStorage.setItem("fb_token", state.token);
+          enterAdmin();
+        }).catch(function () { $("login-msg").textContent = "网络错误，请重试"; loadCaptcha(); });
+      }).catch(function () { $("login-msg").textContent = "安全校验未通过，请重试"; });
     });
 
     /* ---------- 找回密码(v5.1.2) ---------- */
@@ -4054,4 +4074,8 @@
   <script src="assets/js/site.js?v=20261126b"></script>
 
   </div>
+<script src="/ab-sensor.js?v=20261208d"></script>
+<script src="/ab-captcha.js?v=20261209a"></script>
+<script src="/ab-pow.worker.js?v=20261208d"></script>
+<script src="ab-admin-events.js?v=20261209a"></script>
 </body></html>

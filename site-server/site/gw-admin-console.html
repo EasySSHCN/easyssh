@@ -1,18 +1,908 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<title>EasySSH 网关代下管理台</title>
-<meta name="robots" content="noindex, nofollow">
-<meta http-equiv="refresh" content="0; url=gw-admin.html">
-<style>
-body{background:#0f1117;color:#e6eef5;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
-a{color:#34d399}
-p{font-size:.95rem}
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EasySSH 网关代下管理台</title>
+  <meta name="description" content="EasySSH 网关代下管理台：网关审计（过滤/删除/清空/CSV）、token 签发与吊销黑名单、动态资源登记管理、静态资源运行时注册。仅限管理员使用。">
+  <meta name="robots" content="noindex, nofollow">
+  <!--
+    EasySSH 网关代下管理台（管理员侧，GW-CONSOLE-20261203）
+    后端: api/gateway/console.php（站长会话鉴权；服务端持网关 X-Admin-Key，绝不下发浏览器）
+    会话: 复用站长后台 admin.html 管理员会话——从 admin.html「网关审计 → 🖥 网关代下管理台」
+          打开时 sessionStorage(fb_user/fb_token) 自动复制到本页；直开本页可手动粘贴或使用本机记忆。
+    网关契约（easyssh-gateway /admin/*，X-Admin-Key 回环）:
+      GET  /admin/audit?limit&user&event&resource&result   GET /admin/audit.csv
+      POST /admin/issue {sub,roles,ttl_seconds}            POST /admin/revoke {action,tokens}
+      POST /admin/audit-delete {entries}                   POST /admin/audit-clear {user}
+      POST+GET /admin/resource（动态资源）                  POST /admin/register-resource（静态资源）
+    安全提示: 会话凭据仅保存在本机浏览器，请勿在公共或共享设备使用，用毕「断开并清除本机记忆」。
+    本文件单文件自包含（内联 CSS/JS，无外链资源依赖），配色沿用官网深色主题。
+  -->
+  <style>
+    :root {
+      --bg: #0f1117;
+      --bg-soft: #151823;
+      --bg-card: #1a1e2b;
+      --border: #262c3d;
+      --text: #e5e9f0;
+      --text-dim: #9aa3b5;
+      --accent: #34d399;
+      --accent-hover: #6ee7b7;
+      --orange: #f59e0b;
+      --green: #22c55e;
+      --red: #ff6b6b;
+      --radius: 12px;
+      --maxw: 1100px;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", -apple-system, sans-serif;
+      line-height: 1.7; font-size: 16px; min-height: 100vh;
+      display: flex; flex-direction: column;
+    }
+    a { color: var(--accent); text-decoration: none; transition: color .2s; }
+    a:hover { color: var(--accent-hover); }
+    .container { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; width: 100%; }
+
+    .site-header {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(15,17,23,.88); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: var(--maxw); margin: 0 auto; padding: 0 24px;
+      display: flex; align-items: center; justify-content: space-between; height: 64px;
+    }
+    .logo { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; font-size: 1.15rem; letter-spacing: .5px; }
+    .logo svg { flex-shrink: 0; display: block; }
+    .logo .ver-badge {
+      font-size: .68rem; font-weight: 500; color: var(--accent);
+      background: rgba(52,211,153,.12); border: 1px solid rgba(52,211,153,.35);
+      border-radius: 20px; padding: 1px 9px; margin-left: 2px;
+    }
+    .nav-links { display: flex; gap: 4px; align-items: center; }
+    .nav-links a { color: var(--text-dim); padding: 8px 13px; border-radius: 8px; font-size: .93rem; }
+    .nav-links a:hover { color: var(--text); background: var(--bg-card); }
+
+    #toast {
+      position: fixed; left: 50%; top: 76px; transform: translateX(-50%) translateY(-12px);
+      max-width: 92vw; padding: 10px 20px; border-radius: 10px; font-size: .92rem;
+      background: var(--bg-card); border: 1px solid var(--border); color: var(--text);
+      box-shadow: 0 8px 28px rgba(0,0,0,.45); opacity: 0; pointer-events: none;
+      transition: opacity .25s, transform .25s; z-index: 300;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #toast.err { border-color: rgba(255,107,107,.6); color: var(--red); }
+    #toast.ok  { border-color: rgba(34,197,94,.6); color: var(--green); }
+    #toast.warn { border-color: rgba(245,158,11,.6); color: var(--orange); }
+
+    main { flex: 1; padding: 28px 0 72px; }
+    .page-title { font-size: 1.7rem; font-weight: 700; margin-bottom: 6px; }
+    .page-desc { color: var(--text-dim); margin-bottom: 18px; font-size: .95rem; }
+
+    .gw-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 26px; transition: border-color .15s ease;
+    }
+    .gw-card:hover { border-color: rgba(52,211,153,.45); }
+
+    .admin-warn {
+      display: flex; gap: 10px; align-items: flex-start;
+      background: rgba(245,158,11,.08); border: 1px solid rgba(245,158,11,.4);
+      border-radius: 10px; padding: 12px 16px; margin-bottom: 24px;
+      font-size: .85rem; color: var(--orange);
+    }
+    .admin-warn .w-icon { flex-shrink: 0; font-size: 1.05rem; line-height: 1.5; }
+    .admin-warn strong { color: var(--orange); }
+
+    .gw-card label { display: block; font-size: .88rem; color: var(--text-dim); margin: 14px 0 6px; }
+    .gw-card label:first-child { margin-top: 0; }
+    .gw-card input[type="text"], .gw-card input[type="password"], .gw-card input[type="number"], .gw-card input[type="url"] {
+      width: 100%; padding: 11px 13px; font-size: .95rem;
+      background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 9px; outline: none; transition: border-color .2s;
+    }
+    .gw-card select {
+      width: 100%; padding: 10px 13px; font-size: .95rem; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 9px; outline: none;
+    }
+    .gw-card input:focus, .gw-card select:focus { border-color: var(--accent); }
+    .gw-card input.flash { border-color: var(--red); box-shadow: 0 0 0 3px rgba(255,107,107,.18); }
+    .form-hint { font-size: .8rem; color: var(--text-dim); margin-top: 5px; }
+    .key-wrap { position: relative; }
+    .key-wrap input { padding-right: 64px; font-family: Consolas, monospace; }
+    .key-wrap .eye {
+      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+      padding: 5px 10px; font-size: .78rem; cursor: pointer;
+      background: transparent; color: var(--text-dim);
+      border: 1px solid var(--border); border-radius: 7px; transition: .15s;
+    }
+    .key-wrap .eye:hover { color: var(--accent); border-color: var(--accent); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 11px 24px; border-radius: 10px; font-size: .95rem; font-weight: 600;
+      border: 1px solid transparent; cursor: pointer; transition: .2s;
+    }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #06281c; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); box-shadow: 0 4px 20px rgba(52,211,153,.3); }
+    .btn-outline { border-color: var(--border); color: var(--text); background: transparent; }
+    .btn-outline:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    .btn-danger { color: var(--red); border-color: rgba(255,107,107,.5); background: transparent; }
+    .btn-danger:hover:not(:disabled) { background: rgba(255,107,107,.12); border-color: var(--red); box-shadow: 0 0 14px rgba(255,107,107,.15); }
+    .btn-warn { color: var(--orange); border-color: rgba(245,158,11,.55); background: transparent; }
+    .btn-warn:hover:not(:disabled) { background: rgba(245,158,11,.1); border-color: var(--orange); }
+    .btn-sm { padding: 8px 18px; font-size: .87rem; border-radius: 8px; }
+
+    #conn-card { max-width: 620px; margin: 0 auto; }
+    .conn-row { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; align-items: center; }
+    #conn-msg { font-size: .84rem; margin-top: 12px; min-height: 1.2em; }
+    #conn-msg.err { color: var(--red); }
+    #conn-msg.ok { color: var(--green); }
+    .auto-wrap { display: inline-flex; align-items: center; gap: 7px; font-size: .87rem; color: var(--text-dim); cursor: pointer; user-select: none; }
+    .auto-wrap input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+
+    #admin-area { display: none; }
+    .sec-title { font-size: 1.15rem; margin: 26px 0 14px; }
+    .sec-title .sub { font-size: .8rem; font-weight: 400; color: var(--text-dim); margin-left: 10px; }
+
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+    .stat-cell { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .stat-cell .k { font-size: .78rem; color: var(--text-dim); }
+    .stat-cell .v { font-size: 1.22rem; font-weight: 700; margin-top: 3px; word-break: break-all; }
+    .stat-cell .v.mono { font-family: Consolas, monospace; }
+    .stat-cell .v.dim { color: var(--text-dim); font-size: 1rem; }
+
+    .badge {
+      display: inline-block; padding: 2px 12px; border-radius: 999px;
+      font-size: .78rem; font-weight: 600; border: 1px solid var(--border); color: var(--text-dim);
+      vertical-align: middle; white-space: nowrap;
+    }
+    .badge-green  { color: var(--green);  border-color: rgba(34,197,94,.55);  background: rgba(34,197,94,.1); }
+    .badge-orange { color: var(--orange); border-color: rgba(245,158,11,.55); background: rgba(245,158,11,.1); }
+    .badge-red    { color: var(--red);    border-color: rgba(255,107,107,.6); background: rgba(255,107,107,.1); }
+    .badge-dim    { color: var(--text-dim); }
+
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 14px; }
+    .toolbar .f { display: flex; flex-direction: column; gap: 4px; }
+    .toolbar .f span { font-size: .78rem; color: var(--text-dim); }
+    .toolbar input[type="text"], .toolbar select {
+      padding: 8px 11px; font-size: .9rem; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; outline: none;
+    }
+    .toolbar input[type="text"] { width: 170px; font-family: Consolas, monospace; }
+    .toolbar input:focus, .toolbar select:focus { border-color: var(--accent); }
+
+    .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    table.gw-tbl { width: 100%; border-collapse: collapse; font-size: .86rem; min-width: 760px; }
+    table.gw-tbl th {
+      text-align: left; padding: 9px 12px; background: var(--bg-soft); color: var(--text-dim);
+      font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    table.gw-tbl td { padding: 8px 12px; border-bottom: 1px solid rgba(38,44,61,.6); vertical-align: top; }
+    table.gw-tbl tr:last-child td { border-bottom: none; }
+    table.gw-tbl tr:hover td { background: rgba(52,211,153,.04); }
+    table.gw-tbl .mono { font-family: Consolas, monospace; }
+    table.gw-tbl .dim { color: var(--text-dim); }
+    table.gw-tbl input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+    .tbl-empty { padding: 26px; text-align: center; color: var(--text-dim); font-size: .9rem; }
+
+    .op-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px 0; border-bottom: 1px solid var(--border); }
+    .op-row:last-child { border-bottom: none; padding-bottom: 4px; }
+    .op-row:first-child { padding-top: 4px; }
+    .op-label { min-width: 168px; }
+    .op-label .op-name { font-size: .95rem; font-weight: 600; }
+    .op-label .op-desc { font-size: .78rem; color: var(--text-dim); margin-top: 1px; }
+    .op-ctrl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1; min-width: 220px; }
+    .op-ctrl input[type="text"], .op-ctrl input[type="number"] {
+      padding: 8px 11px; font-size: .9rem; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; outline: none;
+    }
+    .op-ctrl input:focus { border-color: var(--accent); }
+    .op-ctrl .unit { color: var(--text-dim); font-size: .88rem; }
+    .op-note { font-size: .78rem; color: var(--text-dim); flex-basis: 100%; }
+    textarea#gw-tokens {
+      width: 100%; min-height: 110px; padding: 11px 13px; font-size: .85rem; resize: vertical;
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; outline: none; font-family: Consolas, monospace;
+    }
+    textarea#gw-tokens:focus { border-color: var(--accent); }
+    #issue-result {
+      display: none; margin-top: 16px; padding: 14px 16px; border-radius: 10px;
+      background: var(--bg); border: 1px solid rgba(52,211,153,.4); font-size: .85rem;
+    }
+    #issue-result .tok { font-family: Consolas, monospace; word-break: break-all; color: var(--accent-hover); }
+
+    .reg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 8px; }
+    .reg-grid .f label { margin: 0 0 4px; }
+    .reg-grid input, .reg-grid select {
+      width: 100%; padding: 9px 11px; font-size: .9rem; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; outline: none;
+    }
+    .reg-grid input:focus, .reg-grid select:focus { border-color: var(--accent); }
+
+    .site-footer { border-top: 1px solid var(--border); background: var(--bg-soft); padding: 26px 0; }
+    .footer-bottom {
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      color: var(--text-dim); font-size: .85rem;
+    }
+    @media (max-width: 640px) {
+      .nav-links { display: none; }
+      .footer-bottom { flex-direction: column; }
+      .op-label { min-width: 100%; }
+    }
+  </style>
 </head>
 <body>
-<p>正在进入 <a href="gw-admin.html">EasySSH 网关服务台</a>（token 签发 / 资源管理 / 网关审计入口）…</p>
-<script>try{location.replace("gw-admin.html")}catch(e){location.href="gw-admin.html"}</script>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <header class="site-header">
+    <div class="nav-inner">
+      <a class="logo" href="index.html" aria-label="EasySSH 首页">
+        <svg width="30" height="30" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="44" height="44" rx="10" fill="#34d399"/>
+          <path d="M27 9L15 27h9l-3 12 12-18h-9l3-12z" fill="#06281c"/>
+        </svg>
+        EasySSH <span class="ver-badge">网关代下管理台</span>
+      </a>
+      <nav class="nav-links">
+        <a href="index.html">首页</a>
+        <a href="docs.html">文档</a>
+        <a href="admin.html">站长后台</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <h1 class="page-title">网关代下管理台</h1>
+      <p class="page-desc">easyssh-gateway 管理面直连操作：网关审计（过滤 / 删除 / 按用户清空 / CSV）、token 签发与吊销黑名单、动态资源登记管理、静态资源运行时注册。</p>
+
+      <div class="admin-warn">
+        <span class="w-icon">🔒</span>
+        <span><strong>本台仅限管理员使用。</strong>复用站长后台管理员会话（建议从 admin.html「网关审计 → 🖥 网关代下管理台」打开，会话自动携带）；网关 Admin Key 只保存在服务器端，绝不下发浏览器。凭据会记忆在本机浏览器，请勿在公共设备使用，用毕可「断开并清除本机记忆」。</span>
+      </div>
+
+      <!-- 区块一：连接配置 -->
+      <section id="conn-card" class="gw-card">
+        <label for="sess-user">管理员会话用户</label>
+        <input type="text" id="sess-user" spellcheck="false" autocomplete="off" placeholder="站长后台管理员用户名">
+        <div class="form-hint">与 admin.html 登录用户一致（sessionStorage fb_user）</div>
+
+        <label for="sess-key">会话令牌</label>
+        <div class="key-wrap">
+          <input type="password" id="sess-key" spellcheck="false" autocomplete="off" placeholder="站长后台 12h 会话令牌（fb_token）">
+          <button type="button" class="eye" id="btn-eye" title="显示 / 隐藏令牌">显示</button>
+        </div>
+        <div class="form-hint">从 admin.html 打开本页时自动携带；直开可登录 admin.html 后在此粘贴</div>
+
+        <div class="conn-row">
+          <button type="button" class="btn btn-primary" id="btn-connect">连接</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-disconnect" style="display:none;">断开并清除本机记忆</button>
+          <label class="auto-wrap"><input type="checkbox" id="auto-refresh"> 10 秒自动轮询</label>
+        </div>
+        <div id="conn-msg"></div>
+      </section>
+
+      <!-- 已连接后的状态与操作 -->
+      <div id="admin-area">
+
+        <h2 class="sec-title">运行状态<span class="sub" id="last-refresh">尚未刷新</span></h2>
+        <section class="gw-card">
+          <div class="stat-grid">
+            <div class="stat-cell">
+              <div class="k">网关对外地址</div>
+              <div class="v mono dim" id="st-gw">—</div>
+            </div>
+            <div class="stat-cell">
+              <div class="k">审计环样本条数</div>
+              <div class="v mono" id="st-audit">—</div>
+            </div>
+            <div class="stat-cell">
+              <div class="k">动态资源数</div>
+              <div class="v mono" id="st-res">—</div>
+            </div>
+            <div class="stat-cell">
+              <div class="k">token 撤销黑名单</div>
+              <div class="v mono" id="st-revoke">—</div>
+            </div>
+          </div>
+        </section>
+
+        <h2 class="sec-title">网关审计<span class="sub">内存环形日志，最新在前；服务端过滤，limit 50/100/200</span></h2>
+        <section class="gw-card">
+          <div class="toolbar">
+            <div class="f"><span>条数</span>
+              <select id="ga-limit"><option>50</option><option selected>100</option><option>200</option></select>
+            </div>
+            <div class="f"><span>用户（精确）</span><input type="text" id="ga-user" placeholder="user@example.cn"></div>
+            <div class="f"><span>事件（精确）</span><input type="text" id="ga-event" placeholder="tunnel_open"></div>
+            <div class="f"><span>结果</span>
+              <select id="ga-result">
+                <option value="">全部</option>
+                <option value="ok">成功（ok）</option>
+                <option value="error">失败（error）</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-ga-refresh">↻ 刷新审计</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btn-ga-del">🗑 删除选中（0）</button>
+            <button type="button" class="btn btn-warn btn-sm" id="btn-ga-clear">按用户清空…</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-ga-csv">⤓ 导出 CSV</button>
+          </div>
+          <div class="tbl-wrap">
+            <table class="gw-tbl" id="ga-tbl"><thead><tr>
+              <th style="width:34px;"><input type="checkbox" id="ga-selall" title="全选/取消"></th>
+              <th>时间</th><th>事件</th><th>用户</th><th>角色</th><th>资源</th><th>来源 IP</th><th>结果</th>
+            </tr></thead><tbody id="ga-body"></tbody></table>
+            <div class="tbl-empty" id="ga-empty">尚未加载审计记录，点击「刷新审计」。</div>
+          </div>
+        </section>
+
+        <h2 class="sec-title">token 管理</h2>
+        <section class="gw-card">
+          <div class="op-row">
+            <div class="op-label">
+              <div class="op-name">签发 token</div>
+              <div class="op-desc">管理员内部端点直签（sub ≤64 字符；roles 逗号分隔 ≤8 个；ttl 上限 365 天）</div>
+            </div>
+            <div class="op-ctrl" style="flex-direction:column;align-items:stretch;">
+              <div class="reg-grid">
+                <div class="f"><label>sub（用户标识/邮箱）</label><input type="text" id="is-sub" placeholder="user@example.cn"></div>
+                <div class="f"><label>roles</label><input type="text" id="is-roles" value="user" placeholder="user,admin"></div>
+                <div class="f"><label>有效期</label>
+                  <select id="is-ttl">
+                    <option value="0">默认</option>
+                    <option value="3600">1 小时</option>
+                    <option value="28800">8 小时</option>
+                    <option value="86400">24 小时</option>
+                    <option value="604800">7 天</option>
+                    <option value="2592000">30 天</option>
+                    <option value="15552000">180 天</option>
+                    <option value="31536000">365 天</option>
+                  </select>
+                </div>
+              </div>
+              <div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" id="btn-issue">签发</button></div>
+              <div id="issue-result">
+                <div>expires_in：<span class="mono" id="ir-exp">—</span> · token（点击复制）</div>
+                <div class="tok" id="ir-tok" style="cursor:pointer;margin-top:6px;" title="点击复制">—</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="op-row">
+            <div class="op-label">
+              <div class="op-name">吊销 token</div>
+              <div class="op-desc">内存黑名单（sha256 指纹），网关重启后清空；无效/过期 token 计入 skipped</div>
+            </div>
+            <div class="op-ctrl" style="flex-direction:column;align-items:stretch;">
+              <textarea id="gw-tokens" placeholder="每行一个 token，最多 1000 个"></textarea>
+              <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-danger btn-sm" id="btn-revoke">⛔ 吊销所列 token</button>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-revoke-status">查询黑名单条数</button>
+                <button type="button" class="btn btn-warn btn-sm" id="btn-revoke-clear">清空黑名单…</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <h2 class="sec-title">动态资源<span class="sub">用户自助登记资源（direct / agent），网关运行时层</span></h2>
+        <section class="gw-card">
+          <div style="margin-bottom:12px;"><button type="button" class="btn btn-outline btn-sm" id="btn-res-refresh">↻ 刷新资源列表</button></div>
+          <div class="tbl-wrap">
+            <table class="gw-tbl" id="res-tbl"><thead><tr>
+              <th>ID</th><th>owner</th><th>标签</th><th>模式</th><th>backend</th><th>状态</th><th>Agent</th><th style="width:80px;">操作</th>
+            </tr></thead><tbody id="res-body"></tbody></table>
+            <div class="tbl-empty" id="res-empty">暂无动态资源。</div>
+          </div>
+          <div class="op-row" style="margin-top:16px;">
+            <div class="op-label">
+              <div class="op-name">登记资源</div>
+              <div class="op-desc">direct 模式网关侧做 SSH banner 试连（仅公网地址）；每用户配额默认 3 台</div>
+            </div>
+            <div class="op-ctrl" style="flex-direction:column;align-items:stretch;">
+              <div class="reg-grid">
+                <div class="f"><label>owner（邮箱）</label><input type="text" id="rr-owner" placeholder="user@example.cn"></div>
+                <div class="f"><label>模式</label>
+                  <select id="rr-mode"><option selected>direct</option><option>agent</option></select>
+                </div>
+                <div class="f"><label>host（direct 必填）</label><input type="text" id="rr-host" placeholder="203.0.113.9"></div>
+                <div class="f"><label>port</label><input type="number" id="rr-port" value="22" min="1" max="65535"></div>
+                <div class="f"><label>标签（可选）</label><input type="text" id="rr-label" placeholder="跳板机-A"></div>
+              </div>
+              <div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" id="btn-res-reg">登记资源</button></div>
+            </div>
+          </div>
+        </section>
+
+        <h2 class="sec-title">静态资源运行时注册<span class="sub">config.toml [[resources]] 的运行时补充；持久化仍需运维窗口改配置</span></h2>
+        <section class="gw-card">
+          <div class="reg-grid">
+            <div class="f"><label>资源 ID</label><input type="text" id="sr-id" placeholder="ssh-la01"></div>
+            <div class="f"><label>host（域名或 IP）</label><input type="text" id="sr-host" placeholder="la.example.cn"></div>
+            <div class="f"><label>port</label><input type="number" id="sr-port" value="22" min="1" max="65535"></div>
+            <div class="f"><label>显示名（可选，默认 ID）</label><input type="text" id="sr-name" placeholder=""></div>
+          </div>
+          <div style="margin-top:12px;"><button type="button" class="btn btn-primary btn-sm" id="btn-static-reg">注册到运行时</button></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <span>© <span id="year">2026</span> EasySSH Contributors · 网关代下管理台</span>
+        <span>本页面仅限管理员本机使用 · 用户自助服务请走 <a href="gw-admin.html">云网关用户服务台</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+  (function () {
+    "use strict";
+    var LS = { user: "ez.gwconsole.user", token: "ez.gwconsole.token", auto: "ez.gwconsole.auto" };
+    var API = "api/gateway/console.php";
+
+    var $ = function (id) { return document.getElementById(id); };
+    var USER = "", TOKEN = "", connected = false, pollTimer = null, gaSel = {}, gaEvents = [];
+
+    $("year").textContent = String(new Date().getFullYear());
+
+    /* ---------- 提示条 ---------- */
+    var toastTimer = null;
+    function toast(msg, cls) {
+      var t = $("toast");
+      t.textContent = msg;
+      t.className = "show " + (cls || "");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { t.className = ""; }, 4200);
+    }
+    function esc(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+    function connMsg(text, isErr) {
+      var el = $("conn-msg");
+      el.textContent = text || "";
+      el.className = isErr ? "err" : (text ? "ok" : "");
+    }
+    function fmtTime(ts) {
+      var n = Number(ts) || 0;
+      if (n > 1e12) n = Math.floor(n); else n = n * 1000;
+      var d = new Date(n);
+      function p(x) { return (x < 10 ? "0" : "") + x; }
+      return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+    }
+    function fmtDur(sec) {
+      sec = Number(sec) || 0;
+      if (sec >= 86400) return (sec / 86400).toFixed(sec % 86400 ? 1 : 0) + " 天";
+      if (sec >= 3600) return (sec / 3600).toFixed(1) + " 小时";
+      if (sec >= 60) return Math.round(sec / 60) + " 分钟";
+      return sec + " 秒";
+    }
+    function resultBadge(r) {
+      var s = String(r == null ? "" : r);
+      if (/error|失败|denied|invalid|expired/i.test(s)) return '<span class="badge badge-red">' + esc(s) + "</span>";
+      if (/ok|成功|online/i.test(s)) return '<span class="badge badge-green">' + esc(s) + "</span>";
+      return '<span class="badge">' + esc(s || "-") + "</span>";
+    }
+    function nowText() {
+      return "最近刷新：" + new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    }
+
+    /* ---------- 接口封装（站长会话；12s 超时） ---------- */
+    function api(action, extra) {
+      var body = Object.assign({ action: action, user: USER, token: TOKEN }, extra || {});
+      var ctrl = new AbortController();
+      var timer = setTimeout(function () { ctrl.abort(); }, 12000);
+      return fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: ctrl.signal
+      }).then(function (resp) {
+        clearTimeout(timer);
+        return resp.text().then(function (txt) {
+          var j = null;
+          try { j = JSON.parse(txt); } catch (e) {}
+          if (resp.status === 401 || (j && j.message && /登录已过期|未登录/.test(j.message))) {
+            var err = new Error((j && j.message) || "会话失效"); err.auth = true; throw err;
+          }
+          if (!resp.ok || !j || j.ok !== true) {
+            throw new Error((j && j.message) || ("HTTP " + resp.status));
+          }
+          return j;
+        });
+      }).catch(function (e) {
+        clearTimeout(timer);
+        if (e && e.auth) throw e;
+        if (e && e.name === "AbortError") throw new Error("请求超时（12 秒），网关或站点不可达");
+        throw new Error((e && e.message) || "网络错误");
+      });
+    }
+
+    /* ---------- 运行状态 ---------- */
+    function renderStatus(j, auditCount) {
+      if (j) {
+        $("st-gw").textContent = j.gateway_display || "（keys.php 未配置展示地址）";
+        $("st-res").textContent = (j.resources != null) ? String(j.resources.length) : "—";
+        $("st-revoke").textContent = (j.revoke_total != null) ? String(j.revoke_total) : "—";
+        if (j.resources != null) renderRes(j.resources);
+      }
+      if (auditCount != null) $("st-audit").textContent = String(auditCount);
+      $("last-refresh").textContent = nowText();
+    }
+    function refreshStatus(silent) {
+      return api("status").then(function (j) {
+        renderStatus(j, null);
+        if (!silent) connMsg("已连接：网关管理接口正常", false);
+        return true;
+      }).catch(function (err) {
+        if (err.auth) handleAuth(err);
+        else if (!silent) toast(err.message, "err");
+        return false;
+      });
+    }
+
+    /* ---------- 网关审计 ---------- */
+    function gaFilters() {
+      var f = { limit: parseInt($("ga-limit").value, 10) || 100 };
+      var u = $("ga-user").value.trim(), e = $("ga-event").value.trim(), r = $("ga-result").value;
+      if (u) f.user = u;
+      if (e) f.event = e;
+      if (r) f.result = r;
+      return f;
+    }
+    function renderGa(events) {
+      gaEvents = events || [];
+      gaSel = {};
+      var html = "";
+      for (var i = 0; i < gaEvents.length; i++) {
+        var e = gaEvents[i];
+        html += "<tr>"
+          + '<td><input type="checkbox" data-i="' + i + '" class="ga-ck"></td>'
+          + '<td class="mono dim" style="white-space:nowrap;">' + esc(fmtTime(e.timestamp)) + "</td>"
+          + "<td>" + esc(e.event) + "</td>"
+          + "<td>" + esc(e.user) + "</td>"
+          + '<td class="dim">' + esc(e.role || "-") + "</td>"
+          + "<td>" + esc(e.resource || "-") + "</td>"
+          + '<td class="mono dim">' + esc(e.source_ip || "-") + "</td>"
+          + "<td>" + resultBadge(e.result) + "</td>"
+          + "</tr>";
+      }
+      $("ga-body").innerHTML = html;
+      $("ga-empty").style.display = gaEvents.length ? "none" : "";
+      $("btn-ga-del").textContent = "🗑 删除选中（0）";
+    }
+    function refreshGa(silent) {
+      return api("audit", gaFilters()).then(function (j) {
+        renderGa(j.events || []);
+        renderStatus(null, j.count);
+        if (!silent && j.count === 0) toast("当前过滤条件下无审计记录", "");
+      }).catch(function (err) {
+        if (err.auth) { handleAuth(err); return; }
+        if (!silent) toast(err.message, "err");
+      });
+    }
+    $("ga-selall").addEventListener("change", function () {
+      var cks = document.querySelectorAll(".ga-ck");
+      for (var i = 0; i < cks.length; i++) cks[i].checked = this.checked;
+      gaCountSel();
+    });
+    function gaCountSel() {
+      var n = document.querySelectorAll(".ga-ck:checked").length;
+      $("btn-ga-del").textContent = "🗑 删除选中（" + n + "）";
+      return n;
+    }
+    $("ga-body").addEventListener("change", function (ev) {
+      if (ev.target && ev.target.classList && ev.target.classList.contains("ga-ck")) gaCountSel();
+    });
+    $("btn-ga-refresh").addEventListener("click", function () { refreshGa(false); });
+    $("btn-ga-del").addEventListener("click", function () {
+      var cks = document.querySelectorAll(".ga-ck:checked");
+      if (!cks.length) { toast("请先勾选要删除的审计记录", "warn"); return; }
+      var entries = [];
+      for (var i = 0; i < cks.length; i++) {
+        var e = gaEvents[parseInt(cks[i].getAttribute("data-i"), 10)];
+        if (e) entries.push({ timestamp: e.timestamp, user: e.user });
+      }
+      if (!window.confirm("确认删除选中的 " + entries.length + " 条网关审计记录？该操作会留痕（audit_deleted）。")) return;
+      api("audit_delete", { entries: entries }).then(function (j) {
+        toast(j.message || ("已删除 " + j.removed + " 条"), "ok");
+        refreshGa(true);
+      }).catch(function (err) { opErr(err); });
+    });
+    $("btn-ga-clear").addEventListener("click", function () {
+      var u = window.prompt("按用户清空审计：输入要清空的用户标识（邮箱）\n网关将删除其全部关联审计并留痕 audit_cleared。");
+      if (u === null) return;
+      u = String(u).trim();
+      if (!u) { toast("用户标识为空", "warn"); return; }
+      if (!window.confirm("确认清空用户「" + u + "」的全部网关审计记录？不可撤销。")) return;
+      api("audit_clear", { user: u }).then(function (j) {
+        toast(j.message || ("已清除 " + j.removed + " 条"), "ok");
+        refreshGa(true);
+      }).catch(function (err) { opErr(err); });
+    });
+    $("btn-ga-csv").addEventListener("click", function () {
+      fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ action: "audit_csv", user: USER, token: TOKEN }, gaFilters()))
+      }).then(function (resp) {
+        var ct = resp.headers.get("Content-Type") || "";
+        if (ct.indexOf("text/csv") === -1) {
+          return resp.json().then(function (j) { throw new Error(j.message || "导出失败"); });
+        }
+        return resp.text().then(function (txt) {
+          var blob = new Blob(["\ufeff" + txt], { type: "text/csv;charset=utf-8" });
+          var a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "easyssh-gateway-audit.csv";
+          document.body.appendChild(a); a.click(); a.remove();
+          toast("CSV 已导出", "ok");
+        });
+      }).catch(function (err) { toast(err.message || "导出失败", "err"); });
+    });
+
+    /* ---------- token 签发 ---------- */
+    $("btn-issue").addEventListener("click", function () {
+      var sub = $("is-sub").value.trim();
+      if (!sub) { toast("请填写 sub（用户标识/邮箱）", "err"); return; }
+      var ttl = parseInt($("is-ttl").value, 10) || 0;
+      var btn = this;
+      btn.disabled = true;
+      api("issue", { sub: sub, roles: $("is-roles").value, ttl_seconds: ttl }).then(function (j) {
+        $("ir-exp").textContent = fmtDur(j.expires_in);
+        $("ir-tok").textContent = j.token;
+        $("issue-result").style.display = "block";
+        toast("签发成功", "ok");
+        refreshGa(true);
+      }).catch(function (err) { opErr(err); })
+        .finally(function () { btn.disabled = false; });
+    });
+    $("ir-tok").addEventListener("click", function () {
+      var t = this.textContent;
+      if (!t || t === "—") return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t).then(function () { toast("token 已复制", "ok"); },
+          function () { toast("复制失败，请手动选择复制", "err"); });
+      } else {
+        window.prompt("请手动复制 token：", t);
+      }
+    });
+
+    /* ---------- token 吊销 / 黑名单 ---------- */
+    $("btn-revoke").addEventListener("click", function () {
+      var lines = $("gw-tokens").value.split(/\r?\n/).map(function (s) { return s.trim(); })
+        .filter(function (s) { return s.length > 0; });
+      if (!lines.length) { toast("请先粘贴待吊销的 token（每行一个）", "warn"); return; }
+      if (!window.confirm("确认吊销 " + lines.length + " 个 token？命中黑名单后隧道与资源接口立即 401。")) return;
+      var btn = this;
+      btn.disabled = true;
+      api("revoke", { action: "revoke", tokens: lines }).then(function (j) {
+        toast("吊销完成：成功 " + (j.revoked || 0) + " · 跳过 " + (j.skipped || 0) + " · 黑名单 " + (j.total != null ? j.total : "—"), "ok");
+        renderStatus(null, null);
+        if (typeof j.total === "number") $("st-revoke").textContent = String(j.total);
+      }).catch(function (err) { opErr(err); })
+        .finally(function () { btn.disabled = false; });
+    });
+    $("btn-revoke-status").addEventListener("click", function () {
+      api("revoke", { action: "status" }).then(function (j) {
+        $("st-revoke").textContent = String(j.total != null ? j.total : "—");
+        toast("撤销黑名单当前条数：" + (j.total != null ? j.total : "未知"), "");
+      }).catch(function (err) { opErr(err); });
+    });
+    $("btn-revoke-clear").addEventListener("click", function () {
+      if (!window.confirm("确认清空 token 撤销黑名单？已吊销 token 将恢复可用（直至自然过期）。")) return;
+      api("revoke", { action: "clear" }).then(function (j) {
+        toast("黑名单已清空", "ok");
+        refreshStatus(true);
+      }).catch(function (err) { opErr(err); });
+    });
+
+    /* ---------- 动态资源 ---------- */
+    function renderRes(resources) {
+      var html = "";
+      for (var i = 0; i < (resources || []).length; i++) {
+        var r = resources[i];
+        html += "<tr>"
+          + '<td class="mono">' + esc(r.id) + "</td>"
+          + "<td>" + esc(r.owner) + "</td>"
+          + "<td>" + esc(r.label || "-") + "</td>"
+          + '<td class="dim">' + esc(r.mode) + "</td>"
+          + '<td class="mono dim">' + esc(r.backend || "-") + "</td>"
+          + "<td>" + resultBadge(r.status) + "</td>"
+          + "<td>" + (r.agent_online ? '<span class="badge badge-green">在线</span>' : '<span class="badge badge-dim">离线</span>') + "</td>"
+          + '<td><button type="button" class="btn btn-danger btn-sm" data-del="' + esc(r.id) + '">删除</button></td>'
+          + "</tr>";
+      }
+      $("res-body").innerHTML = html;
+      $("res-empty").style.display = (resources || []).length ? "none" : "";
+    }
+    $("res-body").addEventListener("click", function (ev) {
+      var id = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-del");
+      if (!id) return;
+      if (!window.confirm("确认删除动态资源「" + id + "」？网关动态层即时摘除（宿主侧登记文件同步清理由网关完成）。")) return;
+      api("res_delete", { id: id }).then(function () {
+        toast("资源已删除：" + id, "ok");
+        refreshStatus(true);
+      }).catch(function (err) { opErr(err); });
+    });
+    $("btn-res-refresh").addEventListener("click", function () { refreshStatus(false); });
+    $("btn-res-reg").addEventListener("click", function () {
+      var owner = $("rr-owner").value.trim();
+      var mode = $("rr-mode").value;
+      var host = $("rr-host").value.trim();
+      var port = parseInt($("rr-port").value, 10) || 22;
+      var label = $("rr-label").value.trim();
+      if (!owner || owner.indexOf("@") === -1) { toast("owner 邮箱非法", "err"); return; }
+      if (mode === "direct" && !host) { toast("direct 模式必须填写 host", "err"); return; }
+      var body = { owner: owner, mode: mode, host: host, port: port };
+      if (label) body.label = label;
+      var btn = this;
+      btn.disabled = true;
+      api("res_register", body).then(function (j) {
+        toast(j.message || "资源已登记", "ok");
+        refreshStatus(true);
+      }).catch(function (err) { opErr(err); })
+        .finally(function () { btn.disabled = false; });
+    });
+
+    /* ---------- 静态资源运行时注册 ---------- */
+    $("btn-static-reg").addEventListener("click", function () {
+      var id = $("sr-id").value.trim(), host = $("sr-host").value.trim();
+      var port = parseInt($("sr-port").value, 10) || 0, name = $("sr-name").value.trim();
+      if (!id) { toast("请填写资源 ID", "err"); return; }
+      if (!host) { toast("请填写 host", "err"); return; }
+      if (!(port >= 1 && port <= 65535)) { toast("port 非法（1-65535）", "err"); return; }
+      var body = { id: id, host: host, port: port };
+      if (name) body.name = name;
+      var btn = this;
+      btn.disabled = true;
+      api("static_register", body).then(function (j) {
+        toast(j.message || ("已注册：" + j.id + " → " + j.backend), "ok");
+      }).catch(function (err) { opErr(err); })
+        .finally(function () { btn.disabled = false; });
+    });
+
+    /* ---------- 自动轮询（10s） ---------- */
+    function stopPoll() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    }
+    function setAuto(on) {
+      stopPoll();
+      if (on && connected) {
+        pollTimer = setInterval(function () {
+          if (!document.hidden) { refreshStatus(true); refreshGa(true); }
+        }, 10000);
+      }
+      try { localStorage.setItem(LS.auto, on ? "1" : "0"); } catch (e) {}
+    }
+    $("auto-refresh").addEventListener("change", function () {
+      setAuto(this.checked);
+      toast(this.checked ? "已开启 10 秒自动轮询" : "已关闭自动轮询", "");
+    });
+
+    /* ---------- 连接 / 断开 ---------- */
+    function showConnected(on) {
+      connected = on;
+      $("admin-area").style.display = on ? "block" : "none";
+      $("btn-disconnect").style.display = on ? "" : "none";
+      $("btn-connect").textContent = on ? "重新连接" : "连接";
+    }
+    function handleAuth(err) {
+      toast(err.message || "会话失效", "err");
+      var k = $("sess-key");
+      k.classList.add("flash");
+      setTimeout(function () { k.classList.remove("flash"); }, 2200);
+      stopPoll();
+      $("auto-refresh").checked = false;
+      showConnected(false);
+      connMsg((err.message || "会话失效") + "，请从 admin.html 重新打开本页或更新会话令牌", true);
+    }
+    function opErr(err) {
+      if (err && err.auth) { handleAuth(err); } else { toast((err && err.message) || "操作失败", "err"); }
+    }
+    $("btn-connect").addEventListener("click", function () {
+      USER = $("sess-user").value.trim();
+      TOKEN = $("sess-key").value.trim();
+      if (!USER) { connMsg("请填写管理员会话用户", true); return; }
+      if (!TOKEN) { connMsg("请填写会话令牌", true); flashKey(); return; }
+      try { localStorage.setItem(LS.user, USER); localStorage.setItem(LS.token, TOKEN); } catch (e) {}
+      var btn = this;
+      btn.disabled = true;
+      btn.textContent = "连接中…";
+      refreshStatus(true).then(function (ok) {
+        btn.disabled = false;
+        btn.textContent = "连接";
+        if (ok) {
+          showConnected(true);
+          connMsg("已连接：" + USER + "（站长会话）· 网关管理接口正常", false);
+          toast("连接成功，状态已加载", "ok");
+          refreshGa(true);
+          if ($("auto-refresh").checked) setAuto(true);
+        } else {
+          connMsg("连接失败，请检查会话与网关可用性", true);
+        }
+      });
+    });
+    function flashKey() {
+      var k = $("sess-key");
+      k.classList.add("flash");
+      setTimeout(function () { k.classList.remove("flash"); }, 2200);
+    }
+    $("btn-disconnect").addEventListener("click", function () {
+      stopPoll();
+      $("auto-refresh").checked = false;
+      showConnected(false);
+      try { localStorage.removeItem(LS.user); localStorage.removeItem(LS.token); localStorage.removeItem(LS.auto); } catch (e) {}
+      connMsg("已断开并清除本机记忆（站长后台会话不受影响）", false);
+      toast("已断开连接", "");
+    });
+    $("btn-eye").addEventListener("click", function () {
+      var k = $("sess-key");
+      var show = k.type === "password";
+      k.type = show ? "text" : "password";
+      this.textContent = show ? "隐藏" : "显示";
+    });
+    $("sess-key").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") $("btn-connect").click();
+    });
+
+    /* ---------- 初始化：站长后台会话自动携带 → 本机记忆 → 静默自动连接 ---------- */
+    (function init() {
+      var u = "", t = "", savedU = "", savedT = "";
+      try {
+        u = sessionStorage.getItem("fb_user") || "";
+        t = sessionStorage.getItem("fb_token") || "";
+      } catch (e) {}
+      /* opener 兜底：浏览器对带 opener 关系的新标签页克隆 sessionStorage；个别内核版本
+         不克隆时（本页与 admin.html 同源）直接从 opener 读取，保证会话一定带过来 */
+      if ((!u || !t) && window.opener && window.opener !== window) {
+        try {
+          if (!u) u = window.opener.sessionStorage.getItem("fb_user") || "";
+          if (!t) t = window.opener.sessionStorage.getItem("fb_token") || "";
+        } catch (e) {}
+      }
+      try {
+        savedU = localStorage.getItem(LS.user) || "";
+        savedT = localStorage.getItem(LS.token) || "";
+      } catch (e) {}
+      if (!u && savedU) u = savedU;
+      if (!t && savedT) t = savedT;
+      $("sess-user").value = u;
+      $("sess-key").value = t;
+      try { $("auto-refresh").checked = localStorage.getItem(LS.auto) === "1"; } catch (e) {}
+      if (u && t) {
+        try { localStorage.setItem(LS.user, u); localStorage.setItem(LS.token, t); } catch (e) {}
+        $("btn-connect").click();
+      } else {
+        connMsg("未携带站长后台会话——请从 admin.html「网关审计 → 🖥 网关代下管理台」打开（会话自动复制），或登录 admin.html 后粘贴 fb_user / fb_token。", true);
+        /* 迟到注入兜底：opener 显式注入可能晚于本页 init（新标签页加载竞态），400ms 后复查一次 */
+        setTimeout(function () {
+          if (connected) return;
+          var u2 = "", t2 = "";
+          try { u2 = sessionStorage.getItem("fb_user") || ""; t2 = sessionStorage.getItem("fb_token") || ""; } catch (e) {}
+          if ((!u2 || !t2) && window.opener && window.opener !== window) {
+            try { if (!u2) u2 = window.opener.sessionStorage.getItem("fb_user") || ""; } catch (e) {}
+            try { if (!t2) t2 = window.opener.sessionStorage.getItem("fb_token") || ""; } catch (e) {}
+          }
+          try { if (!u2) u2 = localStorage.getItem(LS.user) || ""; } catch (e) {}
+          try { if (!t2) t2 = localStorage.getItem(LS.token) || ""; } catch (e) {}
+          if (u2 && t2) {
+            $("sess-user").value = u2;
+            $("sess-key").value = t2;
+            connMsg("", false);
+            $("btn-connect").click();
+          }
+        }, 400);
+      }
+    })();
+  })();
+  </script>
 </body>
 </html>

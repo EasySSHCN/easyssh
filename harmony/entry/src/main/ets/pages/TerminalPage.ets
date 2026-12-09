@@ -36,6 +36,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { mediaquery, display } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { t, tf } from '../common/i18n';
+import { UiLangProxy } from '../common/ui-lang';
 
 const TAG: string = 'easyssh-h2term';
 const CONNECT_TIMEOUT_MS: number = 15000;
@@ -656,11 +657,15 @@ struct TerminalPage {
   @State sftpLocalItems: SftpLocalItem[] = [];
   @State sftpLocalListed: boolean = false;
   private sftpUploadAuto: boolean = false;
+  // T3 横屏 SFTP 抽屉：landscape 时面板移入右侧 42% 浮层（不挤占表单 Scroll 高度）
+  @State sftpDrawerOpen: boolean = false;
   // 横屏断点：orientation landscape → 网关表单两列网格；直连表单本就横排不变
   @State isLandscape: boolean = false;
   private mqListener: mediaquery.MediaQueryListener | null = null;
   controller: webview.WebviewController = new webview.WebviewController();
   private bridge: NTermBridge = new NTermBridge(this.controller);
+  // T1 Web 层 i18n：javaScriptProxy 同步语言桥（页面脚本执行前可用，$rawfile 不支持 ?lang= query）
+  private uiLang: UiLangProxy = new UiLangProxy();
 
   aboutToAppear(): void {
     this.initBreakpoint();
@@ -794,6 +799,9 @@ struct TerminalPage {
       this.mqListener = mediaquery.matchMediaSync('(orientation: landscape)');
       this.mqListener.on('change', (res: mediaquery.MediaQueryResult) => {
         this.isLandscape = res.matches;
+        if (!res.matches) {
+          this.sftpDrawerOpen = false; // T3：转竖屏时收回抽屉（面板回到表单 Scroll 原位）
+        }
         this.logBreakpoint('change');
       });
       this.isLandscape = this.mqListener.matches;
@@ -1081,7 +1089,103 @@ struct TerminalPage {
     .margin({ top: 5 })
   }
 
+  /** E4/T3 SFTP 面板（竖屏：表单 Scroll 内原位；横屏：右侧抽屉浮层内部自滚动） */
+  @Builder
+  sftpPanel() {
+    Column() {
+      Row({ space: 6 }) {
+        Text(t('sftp.title')).fontSize(12).fontColor('#34d399').width(58)
+        TextInput({ text: this.sftpPath, placeholder: t('sftp.pathPlaceholder') })
+          .fontSize(12).height(30).layoutWeight(1)
+          .onChange((v: string) => { this.sftpPath = v; })
+        Button(t('sftp.ls'))
+          .fontSize(11).height(28)
+          .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+          .fontColor('#34d399')
+          .enabled(!this.sftpBusy)
+          .onClick(() => { this.onSftpLs(); })
+      }
+      .width('100%')
+      .margin({ top: 8 })
+
+      if (this.sftpStatus.length > 0) {
+        Text(this.sftpStatus)
+          .fontSize(10)
+          .fontColor(this.sftpStatus.startsWith('✔') ? '#34d399'
+            : (this.sftpStatus.startsWith('…') ? '#fbbf24' : '#f87171'))
+          .width('100%').margin({ top: 2 }).maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+
+      ForEach(this.sftpItems.slice(0, 50), (it: SftpItem) => {
+        Row({ space: 6 }) {
+          Text(it.isDir ? 'DIR' : '   ').fontSize(10).fontColor('#5f7382').width(30)
+          Text(it.name).fontSize(11).fontColor('#c8d6e2').layoutWeight(1)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(it.isDir ? '' : `${it.size}B`).fontSize(10).fontColor('#5f7382').width(56).textAlign(TextAlign.End)
+          if (!it.isDir) {
+            Button(t('sftp.download'))
+              .fontSize(10).height(24)
+              .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+              .fontColor('#34d399')
+              .enabled(!this.sftpBusy)
+              .onClick(() => { this.onSftpDownload(it.name); })
+          }
+        }
+        .width('100%')
+        .margin({ top: 2 })
+      }, (it: SftpItem) => `${it.name}:${it.size}`)
+
+      if (this.sftpItems.length === 0 && this.sftpStatus.length === 0) {
+        Text(t('sftp.empty')).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 4 })
+      }
+      if (this.sftpTotal > 50) {
+        Text(`… +${this.sftpTotal - 50}`).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 2 })
+      }
+
+      // ---- T1 本地上传（files/sftp 目录文件 → 远端当前路径） ----
+      Row({ space: 6 }) {
+        Text(t('sftp.localTitle')).fontSize(11).fontColor('#fbbf24').width(58)
+        Button(t('sftp.localList'))
+          .fontSize(10).height(24)
+          .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+          .fontColor('#fbbf24')
+          .enabled(!this.sftpBusy)
+          .onClick(() => { this.onSftpLocalList(); })
+        Text(`${this.sftpLocalItems.length}`).fontSize(10).fontColor('#5f7382')
+      }
+      .width('100%')
+      .margin({ top: 4 })
+
+      ForEach(this.sftpLocalItems.slice(0, 20), (it: SftpLocalItem) => {
+        Row({ space: 6 }) {
+          Text('LOC').fontSize(10).fontColor('#fbbf24').width(30)
+          Text(it.name).fontSize(11).fontColor('#c8d6e2').layoutWeight(1)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(`${it.size}B`).fontSize(10).fontColor('#5f7382').width(56).textAlign(TextAlign.End)
+          Button(t('sftp.upload'))
+            .fontSize(10).height(24)
+            .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+            .fontColor('#fbbf24')
+            .enabled(!this.sftpBusy)
+            .onClick(() => { this.onSftpUpload(it.name); })
+        }
+        .width('100%')
+        .margin({ top: 2 })
+      }, (it: SftpLocalItem) => `loc:${it.name}:${it.size}`)
+
+      if (this.sftpLocalListed && this.sftpLocalItems.length === 0) {
+        Text(t('sftp.noLocal')).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 2 })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .constraintSize({ minWidth: '100%' })
+  }
+
   build() {
+    // T3：Stack 承载横屏 SFTP 抽屉浮层；主 Column（表单+状态条+xterm）结构不变
+    Stack() {
     Column() {
       // ---- 表单区（可滚动；横屏 360vp 下 key/ppk 表单较高，Scroll 保 xterm 至少 ~50% 视口，
       //      否则 Web 组件被压扁、xterm 渲染进缝隙——H3-D 实测踩坑） ----
@@ -1258,97 +1362,10 @@ struct TerminalPage {
         }
       }
 
-      // ---- E4 SFTP 面板（连接成功后可用；直连/网关共用同一会话） ----
-      if (this.connected) {
-        Column() {
-          Row({ space: 6 }) {
-            Text(t('sftp.title')).fontSize(12).fontColor('#34d399').width(58)
-            TextInput({ text: this.sftpPath, placeholder: t('sftp.pathPlaceholder') })
-              .fontSize(12).height(30).layoutWeight(1)
-              .onChange((v: string) => { this.sftpPath = v; })
-            Button(t('sftp.ls'))
-              .fontSize(11).height(28)
-              .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
-              .fontColor('#34d399')
-              .enabled(!this.sftpBusy)
-              .onClick(() => { this.onSftpLs(); })
-          }
-          .width('100%')
-          .margin({ top: 8 })
-
-          if (this.sftpStatus.length > 0) {
-            Text(this.sftpStatus)
-              .fontSize(10)
-              .fontColor(this.sftpStatus.startsWith('✔') ? '#34d399'
-                : (this.sftpStatus.startsWith('…') ? '#fbbf24' : '#f87171'))
-              .width('100%').margin({ top: 2 }).maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-
-          ForEach(this.sftpItems.slice(0, 50), (it: SftpItem) => {
-            Row({ space: 6 }) {
-              Text(it.isDir ? 'DIR' : '   ').fontSize(10).fontColor('#5f7382').width(30)
-              Text(it.name).fontSize(11).fontColor('#c8d6e2').layoutWeight(1)
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(it.isDir ? '' : `${it.size}B`).fontSize(10).fontColor('#5f7382').width(56).textAlign(TextAlign.End)
-              if (!it.isDir) {
-                Button(t('sftp.download'))
-                  .fontSize(10).height(24)
-                  .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
-                  .fontColor('#34d399')
-                  .enabled(!this.sftpBusy)
-                  .onClick(() => { this.onSftpDownload(it.name); })
-              }
-            }
-            .width('100%')
-            .margin({ top: 2 })
-          }, (it: SftpItem) => `${it.name}:${it.size}`)
-
-          if (this.sftpItems.length === 0 && this.sftpStatus.length === 0) {
-            Text(t('sftp.empty')).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 4 })
-          }
-          if (this.sftpTotal > 50) {
-            Text(`… +${this.sftpTotal - 50}`).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 2 })
-          }
-
-          // ---- T1 本地上传（files/sftp 目录文件 → 远端当前路径） ----
-          Row({ space: 6 }) {
-            Text(t('sftp.localTitle')).fontSize(11).fontColor('#fbbf24').width(58)
-            Button(t('sftp.localList'))
-              .fontSize(10).height(24)
-              .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
-              .fontColor('#fbbf24')
-              .enabled(!this.sftpBusy)
-              .onClick(() => { this.onSftpLocalList(); })
-            Text(`${this.sftpLocalItems.length}`).fontSize(10).fontColor('#5f7382')
-          }
-          .width('100%')
-          .margin({ top: 4 })
-
-          ForEach(this.sftpLocalItems.slice(0, 20), (it: SftpLocalItem) => {
-            Row({ space: 6 }) {
-              Text('LOC').fontSize(10).fontColor('#fbbf24').width(30)
-              Text(it.name).fontSize(11).fontColor('#c8d6e2').layoutWeight(1)
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(`${it.size}B`).fontSize(10).fontColor('#5f7382').width(56).textAlign(TextAlign.End)
-              Button(t('sftp.upload'))
-                .fontSize(10).height(24)
-                .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
-                .fontColor('#fbbf24')
-                .enabled(!this.sftpBusy)
-                .onClick(() => { this.onSftpUpload(it.name); })
-            }
-            .width('100%')
-            .margin({ top: 2 })
-          }, (it: SftpLocalItem) => `loc:${it.name}:${it.size}`)
-
-          if (this.sftpLocalListed && this.sftpLocalItems.length === 0) {
-            Text(t('sftp.noLocal')).fontSize(10).fontColor('#5f7382').width('100%').margin({ top: 2 })
-          }
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .constraintSize({ minWidth: '100%' })
+      // ---- E4 SFTP 面板（直连/网关共用同一会话；T3：竖屏原位在表单 Scroll 末尾，
+      //      横屏移入右侧抽屉浮层（build 尾部），不再挤占表单 Scroll 高度 ----
+      if (this.connected && !this.isLandscape) {
+        this.sftpPanel()
       }
 
       }
@@ -1371,6 +1388,15 @@ struct TerminalPage {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+        if (this.isLandscape && this.connected) {
+          // T3：横屏 SFTP 面板入口（抽屉开关；竖屏面板仍在表单 Scroll 内原位）
+          Button(this.sftpDrawerOpen ? '✕' : t('sftp.title'))
+            .fontSize(11).height(30)
+            .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+            .fontColor('#fbbf24')
+            .enabled(!this.busy)
+            .onClick(() => { this.sftpDrawerOpen = !this.sftpDrawerOpen; })
+        }
         Button(this.connected ? t('common.disconnect') : t('common.connect'))
           .fontSize(12).height(30)
           .backgroundColor(this.connected ? '#101922' : '#123528')
@@ -1398,6 +1424,12 @@ struct TerminalPage {
           methodList: ['connect', 'disconnect', 'sendB64', 'size', 'ping'],
           controller: this.controller
         })
+        .javaScriptProxy({
+          object: this.uiLang,
+          name: 'uilang',
+          methodList: ['getLang'],
+          controller: this.controller
+        })
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(true)
@@ -1409,5 +1441,37 @@ struct TerminalPage {
     .height('100%')
     .padding(10)
     .backgroundColor('#0a0f14')
+
+    // ---- T3 横屏 SFTP 抽屉：右侧 42% 宽浮层（不挤占表单 Scroll 与 xterm；面板内部滚动） ----
+    if (this.isLandscape && this.connected && this.sftpDrawerOpen) {
+      Column() {
+        Row({ space: 6 }) {
+          Text(t('sftp.title')).fontSize(13).fontWeight(FontWeight.Medium).fontColor('#34d399').layoutWeight(1)
+          Button('✕')
+            .fontSize(12).height(26).width(34)
+            .backgroundColor('#101922').borderColor('#22303d').borderWidth(1)
+            .fontColor('#f87171')
+            .onClick(() => { this.sftpDrawerOpen = false; })
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 10 })
+
+        Scroll() {
+          this.sftpPanel()
+        }
+        .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Auto)
+        .layoutWeight(1)
+        .padding({ left: 10, right: 10, bottom: 10 })
+      }
+      .width('42%')
+      .height('100%')
+      .alignItems(HorizontalAlign.Start)
+      .backgroundColor('#0d151d')
+      .border({ width: { left: 1 }, color: { left: '#1b2833' } })
+    }
+    }
+    .alignContent(Alignment.End)
   }
 }

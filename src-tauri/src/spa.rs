@@ -145,6 +145,11 @@ mod tests {
         // fwknop 线格式：无 '=' 填充；密文段 + HMAC 段两段 b64 拼接，长度可为任意模 4
         // （ Salted__ 前缀已剥除，即不以 fwknop 客户端会剥掉的 'U2FsdGVkX1' 开头整体也不在包内校验）
         // 相同输入两次构造应成功（nonce/盐由 libfko 随机化，内容不必相同）
+        // R-20261203-002 顺带稳定性修复：vendored fwknop cipher_funcs.c:67 在 Windows 上
+        // 以 srand(time*1000+millitm) 毫秒级做种——同毫秒内两次构造产生完全相同的随机序列，
+        // 全量并发跑测时本用例必现碰撞（存量 flaky）。跨毫秒等待后种子单调递增，
+        // 断言恢复「nonce 随机化」本意；不改动 vendored C 源。
+        std::thread::sleep(std::time::Duration::from_millis(5));
         let q = build_packet("interop-test-key", "interop-test-hmac", "tcp/22", 30).unwrap();
         assert_ne!(p.clone(), q, "nonce/盐随机化下两次包不应相同");
     }

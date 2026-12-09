@@ -1,0 +1,56 @@
+
+    /// 交叉验证：Python 独立实现（官方规格第二实现方，gen_ppk.py）构造的真实部署密钥 PPK。
+    #[test]
+    fn ppk_cross_v2_encrypted_accepted() {
+        let text = r#"PuTTY-User-Key-File-2: ssh-ed25519
+Encryption: aes256-cbc
+Comment: enc-v2-py
+Public-Lines: 2
+AAAAC3NzaC1lZDI1NTE5AAAAIG0QHSv8RDt+vPHyRMKT+Dcq8RXAEnbu1HnFwssO
+A++f
+Private-Lines: 1
+HdUrLlKIgdtUEckzzvec/lsTGYmPiFW5yd1I5p7OWQdk0sqJcMoY9lJS6IZKmw03
+Private-MAC: d59fd6bf2ab23b0cfbcfc01ba58beba38ee77ed6
+"#;
+        let kp = parse_to_keypair(text, Some("HmPpk2026Test")).expect("Python 交叉向量应解密通过");
+        assert_eq!(kp.name(), "ssh-ed25519");
+    }
+
+    /// 交叉验证：Python 独立实现（官方规格第二实现方，gen_ppk.py）构造的真实部署密钥 PPK。
+    #[test]
+    fn ppk_cross_v3_encrypted_accepted() {
+        let text = r#"PuTTY-User-Key-File-3: ssh-ed25519
+Encryption: aes256-cbc
+Comment: enc-v3-py
+Key-Derivation: Argon2id
+Argon2-Memory: 8192
+Argon2-Passes: 3
+Argon2-Parallelism: 1
+Argon2-Salt: 101112131415161718191a1b1c1d1e1f
+Public-Lines: 2
+AAAAC3NzaC1lZDI1NTE5AAAAIG0QHSv8RDt+vPHyRMKT+Dcq8RXAEnbu1HnFwssO
+A++f
+Private-Lines: 1
+jBS7odYO5eTvogNIkoLrRdEl4d8R9gE6h0cU50OmtOUiQa7FjcqJYn5TU69k8ntT
+Private-MAC: 5ec4d026fcb789bdd72df5d5e906b18e4e14239a9b398c524e2c274ec6456a3b
+"#;
+        let kp = parse_to_keypair(text, Some("HmPpk2026Test")).expect("Python 交叉向量应解密通过");
+        assert_eq!(kp.name(), "ssh-ed25519");
+    }
+
+    /// 交叉验证：Python 独立实现（官方规格第二实现方，gen_ppk.py）构造的真实部署密钥 PPK。
+    #[test]
+    fn ppk_cross_v2_plain_accepted() {
+        let text = r#"PuTTY-User-Key-File-2: ssh-ed25519
+Encryption: none
+Comment: plain-v2-py
+Public-Lines: 2
+AAAAC3NzaC1lZDI1NTE5AAAAIG0QHSv8RDt+vPHyRMKT+Dcq8RXAEnbu1HnFwssO
+A++f
+Private-Lines: 1
+AAAAIPkWbJ6x7Ry80XlmCRb7qu9R04Z7rN389bw8Pi8Q0giy
+Private-MAC: c46496491ce5df358dab8142b4ba53adb1fe6905
+"#;
+        let kp = parse_to_keypair(text, None).expect("Python 交叉未加密向量应通过");
+        assert_eq!(kp.name(), "ssh-ed25519");
+    }

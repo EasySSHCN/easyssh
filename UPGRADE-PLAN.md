@@ -68,26 +68,33 @@
 
 ## 3. 安全强化专项（预计 10–15 人日）
 
-### 3.1 密钥落盘加固（P0 级安全项）
+### 3.1 密钥落盘加固（P0 级安全项）✅ R-20261203-002/S-02 已落地（2026-12-03）
 - **现状风险**：`config.json` + `config.key` 拷贝到任意机器即可解密全部保存的密码（无主密码时）。
 - **方案**：
   1. **Windows DPAPI 绑定**：DEK 用 `CryptProtectData`（当前用户域）二次包裹后落盘；换用户/换机器无法解密；
+     ✅ 已落地：config.key 落盘格式 `dpapi:<base64>`（easyssh-core/config.rs dpapi 模块，CryptProtectData 当前用户域 + 应用熵绑定）；三代读兼容（dpapi: 文本 → ESSHDPAPI1 旧二进制 → 32B 裸 key 首次加载自动迁移，写前滚动备份 config.key.bak.1~5）；非 Windows 保持 0600 裸密钥文件现行为；解密失败明确提示并指向「设置→备份与同步→导出 .esshbak」便携包；DEK/明文缓冲 zeroize（§3.3 顺带收口）。
   2. **迁移通道**：提供"导出便携包"（主密码 PBKDF2/Argon2id 加密），保持跨机携带能力；
+     ✅ 已具备：.esshbak Argon2id 信封（backup_sync.rs），DPAPI 失败文案已指路。
   3. **主密码 KDF 升级**：读旧 PBKDF2、写新 Argon2id（m=64MB, t=3, p=1），带版本前缀；首次解锁后透明迁移；
-  4. 私钥文件权限检查：ACL 宽泛（Everyone 可读）时启动告警。
+     ✅ 此前已落地（wrap:v3 Argon2id 默认化，crypto.rs/configstate.rs）。
+  4. 私钥文件权限检查：ACL 宽泛（Everyone 可读）时启动告警。（待排期）
 - **验收**：把 `config.json/config.key` 拷到另一 Windows 用户下启动 → 密码不可用且有明确提示。
+  ✅ 新增单测：dpapi_text_roundtrip / bare_key_auto_migrates_with_rolling_backup / unprotect_failure_reports_portable_backup_hint。
 
-### 3.2 更新链签名升级（防服务端沦陷）
+### 3.2 更新链签名升级（防服务端沦陷）✅ R-20261203-002/S-01 已落地（2026-12-03）
 - **现状**：单一 HMAC 对称密钥，密钥即发布权限；服务端被攻破即可下发任意代码。
 - **方案**：改为 **Ed25519 分离签名**——发布机持有私钥，客户端内置公钥验签（签名覆盖：版本号+文件 SHA256+清单有效期）；保留 HMAC 通道 30 天兼容期后移除；增加版本号防回滚（已有）+ 签名时间窗口校验。
+  ✅ 兼容期（2026-11-03 起）已结束并收口：updater.rs 移除 OTA_SIG_STRICT 常量与「缺 ed25519 字段回落 v4 信封」分支——缺字段清单明确拒绝并提示手动下载；检测/下载信封（HMAC 时效）与加密包通道保留（现役下载链路），update-keys.json 从部署形态退役（密钥归档 secrets-vault\easyssh\，构建期经 EASYSSH_UPDATE_KEYS env 或 vault 路径注入，exe 同目录文件读取已移除）；信封死代码清理（hmac_sha256_hex/b64e/fallback 分支）。
 - **验收**：篡改 exe/清单任一字节 → 升级被拒并提示签名无效。
+  ✅ 新增单测：verify_rejects_missing_signature_with_manual_download_hint / verify_rejects_bad_signature / verify_accepts_valid_signature（updater.rs tests）。
 
-### 3.3 其他
+### 3.3 其他 ✅ zeroize 项已落地（R-20261203-002/S-02 顺带收口，2026-12-03）
 - `cargo-audit` + `cargo-deny` 进 CI，阻断已知漏洞依赖；
 - CSP 从 `null` 收紧为显式策略（`default-src 'self'`；`style-src 'self' 'unsafe-inline'`），自定义 `tauri` 协议资源白名单；
 - 终端超链接（OSC 8）默认**不自动打开**，需 Ctrl+点击并显示完整 URL 确认；
 - 剪贴板：复制内容超长/含控制字符时提示；禁止远端 OSC 52 写剪贴板（xterm 默认未实现，保持关闭）；
 - 内存敏感数据零化：密码/私钥缓冲用 `zeroize` 清理。
+  ✅ 已落地：easyssh-core crypto.rs（unwrap_dek 返回 Zeroizing<Vec<u8>>，wrap/unwrap KEK 派生缓冲 Zeroizing，解密失败路径密文缓冲显式清零）+ configstate.rs（内存 DEK Zeroizing 持有，替换/drop 自动清零）。
 
 ---
 

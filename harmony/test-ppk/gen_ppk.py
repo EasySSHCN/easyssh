@@ -46,13 +46,16 @@ def parse_openssh_ed25519(pem_text):
     pos += 4
     _, pos = rstr(data, pos)      # public key blob
     body, pos = rstr(data, pos)   # private body
-    # body = u32 checkint x2 + string(algo) + string(seed) + string(pk) + string(comment) + pad
+    # body = u32 checkint x2 + string(algo) + string(pk 32B) + string(seed||pk 64B)
+    #        + string(comment) + pad（PuTTYgen 导出的 openssh-key-v1 ed25519 布局）
     p = 8
     _, p = rstr(body, p)          # algo name
-    sk, p = rstr(body, p)         # seed 32B（本密钥布局：seed 与 pk 为两个独立 string）
-    pk, p = rstr(body, p)
-    assert len(sk) == 32 and len(pk) == 32, (len(sk), len(pk))
-    return sk, pk
+    pk, p = rstr(body, p)         # 32B 公钥
+    priv, p = rstr(body, p)       # 64B seed || pk
+    assert len(pk) == 32 and len(priv) == 64, (len(pk), len(priv))
+    seed = priv[:32]
+    assert priv[32:64] == pk, "priv64 尾部与公钥不一致"
+    return seed, pk
 
 
 def put_str(b: bytes) -> bytes:

@@ -1,6 +1,6 @@
 [package]
 name = "easyssh"
-version = "5.3.0"
+version = "5.3.1"
 description = "EasySSH - Portable SSH terminal"
 edition = "2021"
 
@@ -42,6 +42,8 @@ hmac = "0.12"
 sha2 = "0.10"
 sha1 = "0.10" # v5.2.0/F-R10-14:PPK v2 Private-MAC(HMAC-SHA1) 校验
 base64 = "0.22"
+# R-20261203-002/S-02：内存 DEK 用 Zeroizing 持有（与 easyssh-core 同版本族）
+zeroize = "1"
 # v5.3/R-20261120-005(②)：客户端网关接入——WSS 隧道 + rustls TLS（自签名可放行）
 tokio-tungstenite = { version = "0.21", features = ["rustls-tls-native-roots", "connect"] }
 rustls = "0.22"

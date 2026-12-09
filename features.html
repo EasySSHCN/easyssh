@@ -40,7 +40,8 @@
 
       <div class="prose">
         <h2># 连接与会话</h2>
-        <div class="grid grid-3"><div class="card"><h3>🆕 修复（v5.2.8）</h3><p>浅色主题下已连接会话标签文字过浅（彻底根治）——v5.2.7 修复只覆盖了默认标签色，而会话自定义标签颜色是内联样式会压过 CSS 且旧会话存的是浅绿；现改为按当前主题做亮度对比度自适应（浅色主题不足够深自动向深绿 emerald-800 压深、深色主题不足够亮自动向亮绿提亮），主题切换时全部标签颜色即时重刷，无论会话存的是什么颜色都可读</p></div>
+        <div class="grid grid-3"><div class="card"><h3>🆕 鸿蒙五项增强+三项加固验收+四语言 i18n 化（SFTP 双向/PPK v2-v3 加密/重连全序列实测/known_hosts 管理 UI/网关模式私钥/passphrase）（v5.3.1）</h3><p>【开发状态】当日完成并模拟器端到端验收：①三项加固验收全过（known_hosts 指纹三态+私钥 root 登录+ARC 断线重连 4.05s，报告 H3-HARDENING-VERIFY-REPORT.md）；②五项增强（E1 网关模式私钥 root 后端登录/E2 passphrase 正误双验/E3 PPK v2-v3 登录+加密版全实现（v2 SHA1 链 KDF+v3 Argon2id，cargo test 10/10 Python 交叉向量，顺带修复未加密路径与真实 PuTTYgen 格式兼容）/E4…</p></div>
+          <div class="card"><h3>🆕 修复（v5.2.8）</h3><p>浅色主题下已连接会话标签文字过浅（彻底根治）——v5.2.7 修复只覆盖了默认标签色，而会话自定义标签颜色是内联样式会压过 CSS 且旧会话存的是浅绿；现改为按当前主题做亮度对比度自适应（浅色主题不足够深自动向深绿 emerald-800 压深、深色主题不足够亮自动向亮绿提亮），主题切换时全部标签颜色即时重刷，无论会话存的是什么颜色都可读</p></div>
           
           <div class="card"><h3>⌨ 多标签 SSH 会话</h3><p>一个窗口管理多台服务器；密码 / 私钥 / keyboard-interactive 自动适配；会话按 主机+端口+用户名 去重保存。</p></div>
           <div class="card"><h3>📥 外部会话一键导入（v5.0.8）</h3><p>从 Xshell（自动读取本机 .xsh 会话）、PuTTY（自动读取注册表 SSH 会话）、Termius（导出 JSON）与 OpenSSH config 一键导入；自动去重、不含密码、按来源自动分组。</p></div>
@@ -76,7 +77,9 @@
         </div>
 
         <h2># 文件传输（SFTP）</h2>
-        <div class="grid grid-3"><div class="card"><h3>🆕 新增（v5.2.7）</h3><p>SFTP 文件清单点击列名排序（R-20261126-063）——文件列表新增「文件名 / 大小 / 修改时间」可点击排序表头：点列名按该列排序，再点同一列切换升/降序（表头 ▲/▼ 指示），目录始终排在文件前面；排序选择本地记忆，下次打开保持；文件行同步显示修改时间</p></div>
+        <div class="grid grid-3"><div class="card"><h3>🆕 P0 安全收尾双项：OTA Ed25519 全量切换+对称信封退役（S-01）+ config.key DPAPI 绑定与 zeroize（S-02）（v5.3.1）</h3><p>UPGRADE-PLAN.md §3.1/§3.2 自评遗留：①update-keys.json 对称信封『挡不住服务端沦陷』，ota_sign.rs 已实现 manifest ed25519 字段但缺字段时仍回落 v4 老通道；②config.key 为裸 32B DEK 落盘，config.json+config.key 拷走即可解密全部保存密码。</p></div>
+          <div class="card"><h3>🆕 OTA 换钥防断代代码化：Ed25519 双公钥过渡（R4 预案落地）+ master 切换前置清单（四项目断代排查产出）（v5.3.1）</h3><p>【排查实证 2026-12-09，证据 EasySSH/.trail/learnings】①现网零断代：update 通道仍以旧 master（tools/update-keys.json 2026-10-28 原钥；/www/wwwroot/data/update-keys.json 11-22 仅迁位）密封静态信封，11-12 预留的「窗口结束切换」从未执行；Ed25519 OTA_PUBKEY_B64（XjWJX759…，指纹 48fa5a439c7dc385）自 8ddc62e v5.0.0 引入从未轮换（…</p></div>
+          <div class="card"><h3>🆕 新增（v5.2.7）</h3><p>SFTP 文件清单点击列名排序（R-20261126-063）——文件列表新增「文件名 / 大小 / 修改时间」可点击排序表头：点列名按该列排序，再点同一列切换升/降序（表头 ▲/▼ 指示），目录始终排在文件前面；排序选择本地记忆，下次打开保持；文件行同步显示修改时间</p></div>
           <div class="card"><h3>🆕 新增（v5.2.7）</h3><p>SFTP 顶部【下载选中】按钮（R-20261126-065①）——勾选多个文件/目录后直接点工具栏「下载选中」批量加入下载队列（与右键批量下载同一落盘目录记忆逻辑，目录递归下载），不再必须右键菜单操作，与「上传文件…」对称</p></div>
           <div class="card"><h3>🆕 新增（v5.2.7）</h3><p>SFTP 默认进入目录记忆（R-20261126-065②）——打开 SFTP 自动进入最近一次浏览的目录（不再每次回到 /root）；也可在文件区右键「默认进入此目录」把当前目录固定为默认入口（再点同一目录取消固定），深层目录免逐级切换</p></div>
           
