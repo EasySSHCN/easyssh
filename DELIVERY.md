@@ -350,3 +350,26 @@
 - **不要用 API 回传 132MB 源码包**：Gitee 附件 API 单文件上限 100MB（实测 `400 文件大小已超出限制：100 MB`）
 - **源码包不需要脱敏**：本地留存包内二进制条目仅 `harmony/test-ppk/puttygen.exe`（1,011,856B，PuTTY 官方夹具），
   六类扫描全 0；包内 `.cargo` 命中是**目录名** `crates/easyssh-ohos/.cargo/config.toml` 等，不是构建路径泄露
+
+
+### 未发布功能清单（5.3.10 产物**不含**，随 5.3.11 交付；2026-12-14 登记）
+
+> 判定依据：产物 PE 构建时刻 2026-12-13 11:28:29，基线 `68f7103`；以下提交均在其后（`git log 68f7103..HEAD`）。
+
+| # | 提交 | 功能 | 证据 |
+|---|---|---|---|
+| 1 | `7899fcf` | §4.1③ `schemaVersion` 迁移链（v1→v2，含 `.bak.1` 备份与未来版本拒绝） | `crasyssh-core/src/config.rs`，整包 30 passed |
+| 2 | `7899fcf` | §1.4② `~/.ssh/config` 解析库（`sshconfig.rs` 463 行，11 测） | — |
+| 3 | `850a46b` + `6cc4085` | §1.4② **真接线**：`import_ssh_config` / `import_ssh_config_text` 命令 + 前端导入链路 + 4 条集成测 | `src-tauri/src/lib.rs`、`ui/js/sessions.js:421` |
+| 4 | `c221997` | §3.3⑤ OSC 标题注入防护（`sanitizeTitle`，38 项自测）+ `addTabEl` innerHTML 注入面修复 | `ui/js/title-sanitize.js` |
+| 5 | `df45222` | §3.1③ `SECRET_FIELDS` 2→8（proxy.password/knock.*/gateway.*），结构性同表遍历器 | `crates/easyssh-core/src/config.rs` |
+| 6 | `c930308` | §3.1③b settings 整段秘密字段（webdavCfg.password/geoToken）+ 双层防漏测试 | `tests/settings_secrets.rs` 578 行 |
+| 7 | `bb94f93` | §1.1② 会话录制/回放（asciinema cast v2，`recording.rs` 476 行，7 测） | — |
+| 8 | `9a0f821` | §3.3④ 会话锁定（`lockout.rs` 143 行 + 四命令，6 测） | — |
+| 9 | `a87ccd8` | §4.3① 结构化日志 tracing + 按天轮转 + 级别可调（`logging.rs` 358 行，6 测） | — |
+| 10 | `c766a4a` | §3.2① SSH 算法白名单 + `compat_mode`（`algo_policy.rs` 338 行，9 测，两处接入） | — |
+| 11 | `69c40fd` | §1.2③ Phase1 Agent 认证（`agent.rs` 805 行，含 mock 管道端到端测试）+ §1.1③ trzsz 识别层（`trzsz.rs` 583 行，11 测） | — |
+| 12 | `39e21ce` | §1.1③ Phase2 前端接线（`trzsz-guard.js` 224 行，确认闸门）+ §1.2③ UI（`agent-chip.js` 414 行） | 自测 5/34、118 断言 |
+
+**已知未实现（5.3.11 亦不含，见各条目）**：trzsz Phase 3 实际传输、agent 转发通道（Phase 2）与 Pageant 数据源、§5 启动/首帧基线（需 CH-D）。
+**列 v5.4 的结构性项**：russh 0.5x 迁移 / Vite 构建管线 / 会话状态机重构（LEAD 2026-12-13 裁定），以及 §1.1① tmux attach。
