@@ -10,7 +10,7 @@
  * ============================================================ */
 import { $ } from './dom.js';
 // v5(beta) 修复:sessions 必须显式导入(此前去重循环引用了未导入的绑定 → init 中断 → 会话列表空白)
-import { ver, setVer, sessions, setSessions, appSettings } from './state.js';
+import { ver, setVer, sessions, setSessions, appSettings, tabs } from './state.js';
 import { initMasterPw } from './masterpw.js';
 import { renderSessions } from './sessions.js';
 import { initSettings } from './settings.js';
@@ -24,6 +24,7 @@ import './feedback.js';
 import './macros.js'; // v5.2.x 宏序列(命令序列自动化)
 import { initManualTooltips } from './tooltip.js'; // v5.2.x/F-R10-21 功能按钮悬停说明+手册外链
 import { initGatewayForm } from './gateway.js'; // R-20261120-005 ③ 网关折叠区表单逻辑
+import { initTrzszGuard } from './trzsz-guard.js'; // 方案 §1.1③ Phase 2:trzsz 检测确认闸门
 
 /* 版本号从主进程实时读取(app.getVersion),避免改版时状态栏还显示旧版本号
  * v4:版本号异步预取完成后回填状态栏(getVersionSync 同步语义在 Tauri 下不可用)
@@ -248,4 +249,23 @@ function showTaskbarPinModal() {
     }
     okBtn.disabled = false;
   });
+}
+
+/* ============================================================
+ * 方案 §1.1③ Phase 2：trzsz 检测 → 用户确认闸门（接线）
+ * 只订阅后端 `trzsz:detected` 事件并把「来源会话」解析成可读名字；
+ * 是否允许传输**完全由用户在弹窗点击决定**，此处没有任何自动放行/默认同意逻辑。
+ * 详见 ui/js/trzsz-guard.js 头部注释（Tabby CVE-2026-45036 铁律）。
+ * ============================================================ */
+try {
+  initTrzszGuard({
+    bus: window.easyssh,
+    sessionLabel: (id) => {
+      const t = tabs.get(id);
+      return t && t.name ? t.name + ' (#' + id + ')' : '#' + id;
+    },
+  });
+} catch (e) {
+  // 闸门订阅失败不得影响主界面启动；但也绝不因此改走"自动放行"路径
+  console.error('[trzsz] 确认闸门接线失败', e);
 }

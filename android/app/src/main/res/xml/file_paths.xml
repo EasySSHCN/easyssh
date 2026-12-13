@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  F-OTA 安装通道的 FileProvider 可见路径白名单。
+
+  只暴露 OTA 下载目录（filesDir/ota，见 OtaInstaller.DEST_SUBDIR，Rust 侧
+  ota_download(dest_dir=…) 直接落这里），系统安装器仅能读该目录下的 APK，
+  应用私有数据面（数据库/加密凭据/known_hosts）不在此列。
+
+  两者必须保持同步：
+    - android/app/src/main/java/cn/easyssh/app/bridge/OtaInstaller.kt → DEST_SUBDIR = "ota"
+    - 本文件 files-path 的 path="ota/"
+-->
+<paths>
+    <files-path name="ota_apk" path="ota/" />
+</paths>

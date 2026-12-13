@@ -1,0 +1,89 @@
+{
+    "version":  "5.3.10",
+    "generated_at":  "2026-12-13T23:13:46.4244623+08:00",
+    "runs":  4,
+    "result":  "PASS",
+    "unverified":  2,
+    "host":  "HP7XMNET2021061",
+    "cpu_avg_before":  53.7,
+    "cpu_avg_after":  47.2,
+    "ssh_target":  "root@192.168.200.27",
+    "items":  [
+                  {
+                      "path":  "启动到窗口可交互",
+                      "median":  0,
+                      "min":  0,
+                      "max":  0,
+                      "unit":  "ms",
+                      "spread_pct":  0,
+                      "criterion":  "≤1000ms",
+                      "verdict":  "UNVERIFIED",
+                      "note":  "LB 2026-12-13 21:41 红线：本机禁跑被测 Windows 端，需 CH-D/真机",
+                      "samples":  [
+
+                                  ]
+                  },
+                  {
+                      "path":  "首帧渲染",
+                      "median":  0,
+                      "min":  0,
+                      "max":  0,
+                      "unit":  "ms",
+                      "spread_pct":  0,
+                      "criterion":  "≤300ms",
+                      "verdict":  "UNVERIFIED",
+                      "note":  "同上",
+                      "samples":  [
+
+                                  ]
+                  },
+                  {
+                      "path":  "SSH 连接建立（协议层）",
+                      "median":  281.7,
+                      "min":  264.3,
+                      "max":  281.7,
+                      "unit":  "ms",
+                      "spread_pct":  6.2,
+                      "criterion":  "记录基线（\u003c800ms 为宜）",
+                      "verdict":  "STABLE",
+                      "note":  "经 ssh.exe 建连，非产品内实现",
+                      "samples":  [
+                                      274.7,
+                                      264.3,
+                                      281.7
+                                  ]
+                  },
+                  {
+                      "path":  "1000 项目录列举（协议层）",
+                      "median":  293.9,
+                      "min":  264.3,
+                      "max":  293.9,
+                      "unit":  "ms",
+                      "spread_pct":  10.1,
+                      "criterion":  "记录基线（\u003c600ms 为宜）",
+                      "verdict":  "STABLE",
+                      "note":  "ssh + ls|wc，含建连开销",
+                      "samples":  [
+                                      266.7,
+                                      293.9,
+                                      264.3
+                                  ]
+                  },
+                  {
+                      "path":  "单文件传输吞吐（协议层, 64MB）",
+                      "median":  41.8,
+                      "min":  36.8,
+                      "max":  41.8,
+                      "unit":  "MB/s",
+                      "spread_pct":  12,
+                      "criterion":  "记录基线（≥300MB/s 为目标）",
+                      "verdict":  "STABLE",
+                      "note":  "scp 上传，含加解密与网络",
+                      "samples":  [
+                                      41.8,
+                                      36.8,
+                                      37.6
+                                  ]
+                  }
+              ]
+}

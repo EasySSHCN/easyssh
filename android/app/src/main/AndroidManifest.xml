@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- EasySSH Android 应用级 Manifest
+     权限（任务规格）：INTERNET / ACCESS_NETWORK_STATE / FOREGROUND_SERVICE /
+     FOREGROUND_SERVICE_DATA_SYNC / POST_NOTIFICATIONS / USE_BIOMETRIC -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- P1-1：Android 14（targetSdk 34）起，任何声明 android:foregroundServiceType="dataSync"
+         的服务都必须同时持有 FOREGROUND_SERVICE_DATA_SYNC，否则
+         startForeground(..., FOREGROUND_SERVICE_TYPE_DATA_SYNC) 抛 SecurityException
+         → 切后台传输被系统回收（6.4.6 硬需求静默失效）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- targetSdk 33+ 通知运行时权限（传输前台服务通知）。
+         注意：声明只是"可以申请"，Android 13+ 还需 MainActivity 在首启时运行时申请，
+         否则通知全被静默丢弃（与鸿蒙 F-29 同型）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 生物识别启动锁（androidx.biometric） -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- OTA 自更新：自建 OTA 下载 APK 后交给系统安装器必须声明该权限。
+         Android 8.0+ 仍需按应用授予「安装未知应用」开关（见 OtaInstaller.canInstall /
+         ACTION_MANAGE_UNKNOWN_APP_SOURCES 引导授权），仅声明权限不足以直接安装。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.EasySSH">
+
+        <!-- 单 Activity Compose 架构；FragmentActivity 供 BiometricPrompt 使用；
+             configChanges 避免旋转/键盘重建终端会话（真机旋转验收清单 Android.md 对齐） -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|fontScale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- E5 / 6.4.6：传输前台服务（通知栏常驻进度 + 切后台继续） -->
+        <service
+            android:name=".notify.TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- F-OTA 安装通道：FileProvider 把 filesDir/ota 下的 APK 以 content:// 交给系统安装器。
+             authority 必须与 OtaInstaller.authority()（packageName + ".fileprovider"）一致；
+             暴露面仅 res/xml/file_paths.xml 里声明的 ota 子目录。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+</manifest>

@@ -1,0 +1,18 @@
+﻿# C-01⑤ 上传结项原始输出（2026-12-11 21:03）
+
+## ① 远端实测（等价 ls -l：Name Length LastWriteTime）
+
+Name    Length LastWriteTime      
+----    ------ -------------      
+big.bin 524288 2026-12-11 21:03:15
+
+## ② 上传前已删除该文件（确认不存在）
+上传动作前：删除 tools\ftproot\big.bin 后，现场输出为 `删除后存在? False`（已确认不存在）；上传动作后：文件重新出现，Length=524288、LastWriteTime=2026-12-11 21:03:15（见 ①）。
+
+## ③ App 侧 hilog 原文（列本地计数 + 上传落盘）
+21:02:39.847  sftp local list: 1 file(s)
+21:03:16.437  sftp ul enqueue id=3 /big.bin
+21:03:16.980  sftp: upload /data/storage/el2/base/haps/entry/files/sftp/big.bin -> /big.bin bytes=524288 resume_from=0
+
+## ④ 面板 LOC 行 + 上传按钮（dump 证据文件）
+docs/it-v535b/y1b.json: 'LOC' [32,764][130,802] / '上传' [1052,744][1228,822]

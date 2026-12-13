@@ -154,6 +154,22 @@
     </div>
   </div>
 
+  <!-- 方案 §1.1③ Phase 2：trzsz 文件传输请求的【用户确认闸门】
+       后端 ssh.rs 检测到 trzsz 帧后不下发终端字节,改发 trzsz:detected;
+       逻辑在 js/trzsz-guard.js。安全铁律(Tabby CVE-2026-45036):默认不放行,
+       没有"回车即同意/超时自动同意",用户点「允许」前不产生任何 PTY 写入。 -->
+  <div id="trzszGuard" class="modal mp-block trzsz-guard" hidden>
+    <div class="modal-box" style="max-width:420px;">
+      <div class="modal-head"><b id="trzszGuardTitle">检测到 trzsz 文件传输请求，是否允许？</b></div>
+      <div class="form-col" style="gap:8px;">
+        <div class="tips"><span id="trzszGuardSessLabel">来源会话：</span><b id="trzszGuardSess"></b></div>
+        <div class="tips"><span id="trzszGuardKindLabel">帧类型：</span><span id="trzszGuardKind"></span></div>
+        <div class="tips" style="color:var(--color-text-secondary);" id="trzszGuardNote">允许后本阶段仅记录授权，不开始实际传输（Phase 3 未实现）。</div>
+        <div class="row"><button id="trzszGuardDeny">拒绝</button><button class="primary" id="trzszGuardAllow">允许</button></div>
+      </div>
+    </div>
+  </div>
+
   <div id="titlebar" data-tauri-drag-region><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="icon"><use href="#i-logo"/></svg>EasySSH<span id="verBadge" class="ver-badge" hidden></span></span>
       <div id="winControls">
         <button id="winMin" title="最小化" aria-label="最小化"><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" style="display:block"><line x1="1" y1="5.5" x2="10" y2="5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
@@ -336,11 +352,16 @@
             <select name="authtype" id="authtype">
               <option value="password">密码</option>
               <option value="key">私钥文件</option>
+              <!-- v5.4/§1.2③ Phase 1：Agent 第三态（本机 Windows OpenSSH Agent 签名认证）。
+                   首选项时由 js/agent-chip.js 弹一次风险确认；取消则回滚到原认证方式。 -->
+              <option value="agent">Agent</option>
             </select>
           </label>
           <label id="pwLabel">密码 <input name="password" type="password" /></label>
           <label id="keyLabel" style="display:none">私钥路径 <input name="privateKey" placeholder="C:\\keys\\id_rsa" /></label>
           <label id="ppLabel" style="display:none">私钥口令(可选) <input name="passphrase" type="password" /></label>
+          <!-- v5.4/§1.2③：Agent 认证提示行（仅选中 Agent 时显示；显隐由 js/agent-chip.js applyAuthVisibility 统一控制） -->
+          <div id="agentHint" class="tips" style="display:none;">使用 Windows OpenSSH Agent（本机 ssh-agent 服务）中的密钥，私钥不出 agent；agent 未启动时自动降级到原认证方式。</div>
           <!-- R-20261120-005 ③ 网关(可选)折叠区:字段结构与 src-tauri gateway.rs GatewayConfig 对应
                (host/port/tls/skipVerify/auth/token/username/password/resourceId/backups);
                逻辑在 js/gateway.js(地址粘贴自动拆分/备用网关增删/连通性检测),连接流程在 js/terminal.js -->
@@ -918,6 +939,27 @@
           </div>
           <div class="tips">每步:命令 + 发送前延时(毫秒);可选「等待输出正则」——发送后等待输出匹配该正则再继续,超时毫秒默认 10000。步骤可增删与上下移动。</div>
           <div id="macroMsg" style="color:var(--color-danger);font-size:12px;min-height:14px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- v5.4/§1.2③ Phase 1：首次选择「Agent」认证的一次性风险确认。
+         逻辑在 js/agent-chip.js（askAgentRisk）：必须勾选确认框才能点「启用 Agent」，
+         取消/Esc 一律回滚到原认证方式并保持使用原方式（不做默认同意、不做超时自动同意）。
+         确认后写 localStorage easyssh.agentAck=1，之后不再重复弹。 -->
+    <div id="agentRiskModal" class="modal hidden">
+      <div class="modal-box" style="max-width:460px;">
+        <div class="modal-head"><b id="agentRiskTitle">启用 SSH Agent 认证？</b></div>
+        <div class="form-col" style="gap:10px;">
+          <div id="agentRiskBody" class="tips" style="white-space:pre-line;font-size:13px;">使用 Windows OpenSSH Agent 中的密钥认证；若 agent 未启动会降级到原有认证方式；远端无法借此签名，除非启用转发（本版未实现）。</div>
+          <label class="chk" style="flex-direction:row;align-items:center;gap:8px;">
+            <input type="checkbox" id="agentRiskChk" />
+            <span id="agentRiskAck">我已了解上述风险</span>
+          </label>
+          <div class="row">
+            <button class="primary" id="agentRiskOk" disabled>启用 Agent</button>
+            <button id="agentRiskCancel">取消</button>
+          </div>
         </div>
       </div>
     </div>

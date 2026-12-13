@@ -1183,6 +1183,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 1.0.69",
+ "tracing",
+ "tracing-subscriber",
  "windows 0.58.0",
  "zeroize",
 ]

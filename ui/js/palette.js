@@ -12,6 +12,8 @@
 import { $ } from './dom.js';
 import { tabs, activeId, sessions, appSettings, setPendingSess } from './state.js';
 import { runQuickCommand } from './shortcuts.js';
+// v5.4/§1.2③：认证三态（会话 → 表单）读取，与 sessions.js 同一实现
+import { sessionAuthMode, setAuthMode } from './agent-chip.js';
 
 /* ---------- 面板 DOM(动态构建,避免改动 index.html 结构) ---------- */
 let overlay, input, list, hint;
@@ -62,12 +64,12 @@ async function connectSession(s) {
   const form = $('#connectForm');
   form.host.value = s.host; form.port.value = s.port || 22;
   form.username.value = s.username;
-  const at = s.authtype === 'key' && s.privateKey ? 'key' : 'password';
-  form.authtype.value = at;
-  form.authtype.dispatchEvent(new Event('change'));
-  form.password.value = at === 'password' ? (s.password || '') : '';
-  form.privateKey.value = at === 'key' ? (s.privateKey || '') : '';
-  form.passphrase.value = at === 'key' ? (s.passphrase || '') : '';
+  // v5.4/§1.2③：与 sessions.js fillConnectForm 同步——Agent 会话也走 sessionAuthMode + setAuthMode
+  const at = sessionAuthMode(s);
+  setAuthMode(at);
+  form.password.value = s.password || '';
+  form.privateKey.value = s.privateKey || '';
+  form.passphrase.value = s.passphrase || '';
   try {
     // R-20261122-001:敲门/网关折叠区与 sessions.js fillConnectForm 同步回填(动态 import 防循环依赖)
     const gw = await import('./gateway.js');

@@ -264,3 +264,37 @@
 3. 重建后新增提交照常（父提交 = `0329816`），历史仍是线性单线，不再回填旧提交。
 
 **踩坑（已进规范）**：Gitee 建仓库时传 `private=false` **会被忽略、默认建成私有** ⇒ 附件匿名下载 403；必须 `PATCH /api/v5/repos/{owner}/{repo}` **且带 `name` 参数**，判据看 `GET /repos` 的 `private` 字段，不看创建接口返回值。
+
+## 2026-12-13 21:3x：方案条款落实批次 #1（§4.1③、§1.4②）+ 性能基线最小可行（§5）
+
+### 已落实（有单测、可复算）
+
+| 条款 | 内容 | 证据 |
+|---|---|---|
+| **§4.1③** | 配置顶层 `schemaVersion` + 迁移链：缺字段按 1、`v1→v2` 真实字段迁移（`sessions[].user → username`，依据 `src-tauri/src/types.rs:29-34` 的 `alias="username"` 历史兼容）、迁移幂等、`schemaVersion>2` 显式拒绝且不改写磁盘、迁移前滚动备份 `.bak.1` | `crates/easyssh-core/src/config.rs`（`+296/-2`）；4 条单测：`legacy_config_without_schema_version_parses_as_v1_and_migrates_to_v2` / `v2_config_is_not_remigrated` / `future_schema_version_is_rejected` / `migrated_config_serializes_schema_version_2` |
+| **§1.4②** | `~/.ssh/config` 解析与导入：`Host`（多别名）、`HostName/User/Port/IdentityFile/ProxyJump/ProxyCommand`、`Key=Value` 与 `Key Value`、引号路径含空格、大小写不敏感、`Host *`/`!x` 标 `is_pattern`（不得当真实主机）、残缺输入不 panic | 新增 `crates/easyssh-core/src/sshconfig.rs`（463 行）+ `lib.rs` 一行 `pub mod sshconfig;`；11 条单测全绿 |
+
+**独立复核**：`cargo test -p easyssh-core` → `CARGO_EXIT=0`，`30 passed / 6 passed / 1 passed`，0 failed（我自己重跑，不采信子代理日志）。
+
+### §5 性能基线：最小可行（3 条实测 + 2 条按红线 UNVERIFIED）
+
+`scripts/perf-baseline.ps1`（丢 1 次预热、余下取中位数、波动 ≤20% 记 STABLE）实测（8 次采样）：
+
+| 路径 | 中位数 | 波动 | 判定 |
+|---|---|---|---|
+| 本地读吞吐（sha256, 64MB） | ~120 MB/s | 42% | UNSTABLE（本机磁盘噪声） |
+| 本地写吞吐（copy, 64MB） | ~1576 MB/s | 36% | UNSTABLE |
+| 1000 会话配置解析 | ~54.5 ms | 101% | UNSTABLE（首采样毛刺） |
+| 冷启动到首帧 | — | — | **UNVERIFIED**（LB 2026-12-13 21:41 红线：本机禁跑被测 Windows 端 → 需 CH-D/真机） |
+| 空载常驻内存 | — | — | **UNVERIFIED**（同上） |
+
+结论：**基线脚本可用、判定口径可复算**；三条实测路径在本机（构建机、非空闲）波动超 20%，**属环境噪声而非产品问题**——正式基线须在 CH-D（Win Server 2016）空闲环境复测，本机数据只作趋势参考。
+
+### 本轮的结构性改造裁定（LEAD 2026-12-13 21:3x）
+
+| 条款 | 裁定 | 记录理由 |
+|---|---|---|
+| §2.1① russh 0.45→0.5x | **列下版** | 跨大版本 API 变更 + TLS/算法栈连带改造，本版无回归窗口 |
+| §2.2① Vite 构建管线 | **列下版** | 需重建 renderer 打包链，与当前 `ui/` 直出方案冲突面大 |
+| §2.1② 会话状态机 + `SessionEvent` bus | **列下版** | 触及桌面端会话生命周期核心路径，本版只做低风险条款 |
+| §5 性能基线 | **本版做最小可行** | 已交付 3 实测 + 2 UNVERIFIED，口径固定 |

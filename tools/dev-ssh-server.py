@@ -21,6 +21,9 @@ FTROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ftproot")
 os.makedirs(FTROOT, exist_ok=True)
 with open(os.path.join(FTROOT, "welcome.txt"), "w", encoding="utf-8") as f:
     f.write("EasySSH mobile integration test\nline2\nline3\n")
+# 注意：本脚本每次启动都会重写 big.bin（os.urandom 随机块，测试夹具，非用户数据）。
+# 因此 `git status` 里 tools/ftproot/big.bin 显示"已修改"属预期现象，还原用 git checkout -- 即可；
+# 不要去查"谁改了它"（2026-12-13 夜里曾因此排查一轮，根因就是下面这两行）。
 with open(os.path.join(FTROOT, "big.bin"), "wb") as f:
     f.write(os.urandom(512 * 1024))
 

@@ -14,6 +14,9 @@ use russh::{Channel, ChannelMsg, Disconnect};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
+// v5.4/§1.1③ Phase 2：trzsz 帧识别层（只识别、只打标；设计稿见 docs/design/trzsz-zmodem-design.md）
+use easyssh_core::trzsz::{StreamEvent, TrzszDetector};
+
 #[derive(Clone)]
 pub struct SessionHandle {
     pub id: u64,
@@ -37,6 +40,57 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// 指纹计算：与 3.x 一致 SHA256:<b64 去padding>（russh_keys::fingerprint 即此格式）
 pub fn fingerprint_of(pubkey: &russh_keys::key::PublicKey) -> String {
     format!("SHA256:{}", pubkey.fingerprint())
+}
+
+/// v5.4/§1.1③ Phase 2：把一轮识别产出**分流**成两路（**唯一分流点**，避免终端字节与事件双写）。
+///
+/// - [`StreamEvent::Terminal`] → 原样 `ssh-data` 事件（xterm 照常显示，字节不改写）；
+/// - [`StreamEvent::Trzsz`] → **不下发终端字节**，改发 `trzsz:detected` 事件：
+///   `{ sessionId, kind, handshake, frame: { len, head } }`（`frame.head` 是摘要，非全文）。
+///   前端 `ui/js/trzsz-guard.js` 必须**弹窗取得用户明确确认**才继续（Tabby CVE-2026-45036：
+///   绝不自动 confirm / 绝不自动回写 PTY）——本函数**不做任何授权判断**，只负责分流。
+/// - [`StreamEvent::ParseError`] → 只写 stderr（`TooLong` 路径会丢字节，必须留痕），不下发。
+fn emit_stream_events(app: &AppHandle, session_id: u64, events: Vec<StreamEvent>) {
+    for ev in events {
+        match ev {
+            StreamEvent::Terminal(text) => {
+                if text.is_empty() {
+                    continue;
+                }
+                let _ = app.emit(
+                    "ssh-data",
+                    serde_json::json!({ "id": session_id, "data": text }),
+                );
+            }
+            StreamEvent::Trzsz(frame) => {
+                // 摘要：前 96 字符（帧体是 `[A-Za-z0-9#:+/=.]` 的 ASCII，不会切坏多字节字符）
+                let head: String = frame.raw.chars().take(96).collect();
+                let kind = match frame.mode() {
+                    Some('S') => "handshake-send",      // 服务端发出（下载/tsz）
+                    Some('R') => "handshake-receive",   // 服务端接收（上传/trz）
+                    Some('D') => "handshake-directory", // 目录传输
+                    Some(_) => "handshake",
+                    None => "data", // `#<type>:<payload>` 数据/控制帧
+                };
+                eprintln!(
+                    "[trzsz] detected session={session_id} kind={kind} len={} head={head}",
+                    frame.raw.len()
+                );
+                let _ = app.emit(
+                    "trzsz:detected",
+                    serde_json::json!({
+                        "sessionId": session_id,
+                        "kind": kind,
+                        "handshake": frame.is_handshake(),
+                        "frame": { "len": frame.raw.len(), "head": head }
+                    }),
+                );
+            }
+            StreamEvent::ParseError(e) => {
+                eprintln!("[trzsz] parse warn session={session_id}: {e}");
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -103,14 +157,24 @@ pub async fn connect(
     // ② knockd 序列敲门 / fwknop 风格 SPA + 目标端口可达性轮询。任一失败即中止连接。
     super::knock::pre_connect_gate(app.clone(), config, opts, &opts.host, opts.port).await?;
     // v5(M2)/F-M2-05：先解析会话的代理/跳板配置建立底层流（无配置时为普通直连）
-    let stream = super::net::open_stream(config, &opts.host, opts.port, &opts.user).await?;
+    let stream = super::net::open_stream(
+        config,
+        &opts.host,
+        opts.port,
+        &opts.user,
+        opts.compat_mode,
+    )
+    .await?;
     let handler = ClientHandler::new(opts.expected_fingerprint.clone(), opts.password.clone());
     let actual_fp_holder = handler.clone();
-    let config_cfg = Arc::new(client::Config {
+    // v5.4/§3.2①：算法白名单（strict）/ 兼容模式（legacy）——单一实现见 algo_policy::preferred_for
+    let mut cfg_inner = client::Config {
         keepalive_interval: Some(std::time::Duration::from_secs(10)),
         inactivity_timeout: None,
         ..Default::default()
-    });
+    };
+    cfg_inner.preferred = super::algo_policy::preferred_for(opts.compat_mode);
+    let config_cfg = Arc::new(cfg_inner);
 
     let mut handle: Handle<ClientHandler> = match client::connect_stream(config_cfg, stream, handler).await {
         Ok(h) => h,
@@ -122,7 +186,11 @@ pub async fn connect(
                     return Err(format!("FINGERPRINT_MISMATCH:{actual}:{stored}"));
                 }
             }
-            return Err(format!("SSH 连接失败: {e}"));
+            // v5.4/§3.2①：协商失败（NoCommon*Algo）附「可启用兼容模式」的可操作提示
+            return Err(format!(
+                "SSH 连接失败: {}",
+                super::algo_policy::describe_connect_error(&e)
+            ));
         }
     };
 
@@ -135,6 +203,7 @@ pub async fn connect(
         &opts.password,
         opts.private_key.as_deref(),
         opts.passphrase.as_deref(),
+        opts.use_agent,
     )
     .await
     {
@@ -179,7 +248,9 @@ pub async fn connect(
     tokio::spawn(async move {
         let mut pending: Vec<u8> = Vec::with_capacity(64 * 1024);
         let mut flush_at: Option<tokio::time::Instant> = None;
-        let flush = |pending: &mut Vec<u8>, app: &AppHandle| {
+        // v5.4/§1.1③ Phase 2：每会话一个识别器（状态极小：待定缓冲 + 是否在帧内）
+        let mut det = TrzszDetector::new();
+        let flush = |pending: &mut Vec<u8>, app: &AppHandle, det: &mut TrzszDetector| {
             if pending.is_empty() {
                 return;
             }
@@ -190,9 +261,13 @@ pub async fn connect(
             };
             let data = String::from_utf8_lossy(&pending[..valid]).into_owned();
             pending.drain(..valid);
-            if !data.is_empty() {
-                let _ = app.emit("ssh-data", serde_json::json!({ "id": id, "data": data }));
+            if data.is_empty() {
+                return;
             }
+            // 单一分流点：Terminal → ssh-data；Trzsz → trzsz:detected（终端不再收到该帧字节）
+            // 注：识别层为了跨 chunk 识别，会把"末尾恰好是魔数前缀"的 ≤11 字节暂留到下一批；
+            //     会话结束时由 det.finish() 原样吐出（不丢字节，也不宣称是帧）。
+            emit_stream_events(app, id, det.feed(&data));
         };
         loop {
             tokio::select! {
@@ -213,7 +288,7 @@ pub async fn connect(
                             }
                             pending.extend_from_slice(data);
                             if pending.len() >= FLUSH_THRESHOLD {
-                                flush(&mut pending, &app2);
+                                flush(&mut pending, &app2, &mut det);
                                 flush_at = None;
                             }
                         }
@@ -227,13 +302,15 @@ pub async fn connect(
                         None => std::future::pending::<()>().await,
                     }
                 } => {
-                    flush(&mut pending, &app2);
+                    flush(&mut pending, &app2, &mut det);
                     flush_at = None;
                 }
                 else => break,
             }
         }
-        flush(&mut pending, &app2); // 断开前冲刷残留
+        flush(&mut pending, &app2, &mut det); // 断开前冲刷残留
+        // 会话结束：识别器残留缓冲按普通终端数据处理（不丢字节；半条帧行也不宣称是帧）
+        emit_stream_events(&app2, id, det.finish());
         let _ = app2.emit("ssh-closed", serde_json::json!({ "id": id }));
     });
 
@@ -284,17 +361,36 @@ pub async fn disconnect(sessions: &SessionMap, id: u64) -> Result<(), String> {
 
 /// v5(M2)/F-M2-05：认证流程（私钥 → 密码 → keyboard-interactive 回填密码），
 /// 目标机与跳板机共用。失败时返回描述性错误（调用方负责 disconnect）。
+///
+/// v5.4/§1.2③ Phase 1：`use_agent = true` 时在**私钥文件之前**插入一步"本机 SSH Agent
+/// 公钥认证"（Windows OpenSSH 命名管道，见 agent.rs）。agent 不可用/无可用密钥只 warn
+/// 一行并**降级**到原有流程——agent 是"增强路径"，不得成为连接的单点失败原因。
 pub(crate) async fn authenticate(
     handle: &mut Handle<ClientHandler>,
     user: &str,
     password: &str,
     private_key: Option<&str>,
     passphrase: Option<&str>,
+    use_agent: bool,
 ) -> Result<(), String> {
     let mut authed = false;
     let mut auth_err = String::new();
+    // v5.4/§1.2③：agent 分支（置于最前：私钥不出 agent，避免解密本地私钥文件）
+    if use_agent {
+        match super::agent::authenticate_with_agent(handle, user).await {
+            Ok(true) => authed = true,
+            Ok(false) => {
+                // agent 可用但服务器拒绝了全部 key —— 继续走原有流程，不覆盖更具体的错误
+                eprintln!("[agent] warn: 服务器拒绝了 agent 中的全部公钥，降级到原有认证流程");
+            }
+            Err(e) => {
+                // 连不上 agent / 没有 identity / 协议错 —— 只告警，不中断
+                eprintln!("[agent] warn: agent 认证不可用，降级到原有认证流程: {e}");
+            }
+        }
+    }
     let use_key = private_key.map(|p| !p.trim().is_empty()).unwrap_or(false);
-    if use_key {
+    if !authed && use_key {
         let key_path = private_key.unwrap_or("").trim().to_string();
         let pass = passphrase.filter(|p| !p.is_empty());
         match russh_keys::load_secret_key(&key_path, pass) {

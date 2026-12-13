@@ -1,0 +1,558 @@
+﻿== [1/4] cargo ndk build (release) x arm64-v8a armeabi-v7a x86_64 ==
+powershell :     Building arm64-v8a (aarch64-linux-android)
+所在位置 行:1 字符: 151
++ ... on android; powershell -NoProfile -ExecutionPolicy Bypass -File build ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Building ar...-linux-android):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling syn v3.0.10
+   Compiling stable_deref_trait v1.2.1
+   Compiling smallvec v1.16.6
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling icu_properties_data v2.4.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling percent-encoding v2.3.2
+   Compiling utf8_iter v1.1.0
+   Compiling num-bigint-dig v0.8.6
+   Compiling parking_lot_core v0.9.12
+   Compiling form_urlencoded v1.2.3
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+   Compiling dashmap v6.2.1
+   Compiling rsa v0.9.10
+   Compiling ssh-key v0.6.7
+   Compiling synstructure v0.14.0
+   Compiling serde_derive v1.0.230
+   Compiling zerovec-derive v0.11.7
+   Compiling displaydoc v0.2.7
+   Compiling tokio-macros v2.7.2
+   Compiling futures-macro v0.3.34
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling tokio v1.54.1
+   Compiling futures-util v0.3.34
+   Compiling zerofrom v0.1.8
+   Compiling async-trait v0.1.92
+   Compiling thiserror-impl v2.0.21
+   Compiling clap_derive v4.6.9
+   Compiling yoke v0.8.4
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling serde v1.0.230
+   Compiling thiserror v2.0.21
+   Compiling futures-executor v0.3.34
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling clap v4.6.10
+   Compiling futures v0.3.34
+   Compiling icu_locale_core v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling basic-toml v0.1.10
+   Compiling toml v0.5.11
+   Compiling bincode v1.3.3
+   Compiling cargo-platform v0.1.9
+   Compiling cargo_metadata v0.15.4
+   Compiling easyssh-core v4.3.1 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyssh-c
+ore)
+   Compiling icu_provider v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling askama_derive v0.12.5
+   Compiling uniffi_testing v0.28.3
+   Compiling tokio-stream v0.1.19
+   Compiling uniffi_udl v0.28.3
+   Compiling async-compat v0.2.7
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling uniffi_core v0.28.3
+   Compiling russh-keys v0.45.0
+   Compiling uniffi_macros v0.28.3
+   Compiling url v2.5.9
+   Compiling tokio-util v0.7.20
+   Compiling tokio-rustls v0.26.6
+   Compiling ureq v2.12.1
+   Compiling russh-sftp v2.4.0
+   Compiling tokio-tungstenite v0.23.1
+   Compiling russh v0.45.0
+   Compiling askama v0.12.1
+   Compiling uniffi_bindgen v0.28.3
+   Compiling uniffi v0.28.3
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:399:29
+    |
+399 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:408:29
+    |
+408 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:445:29
+    |
+445 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 4m 53s
+    Building armeabi-v7a (armv7-linux-androideabi)
+   Compiling stable_deref_trait v1.2.1
+   Compiling zerofrom v0.1.8
+   Compiling smallvec v1.16.6
+   Compiling serde v1.0.230
+   Compiling tokio v1.54.1
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling futures-util v0.3.34
+   Compiling yoke v0.8.4
+   Compiling icu_normalizer_data v2.4.0
+   Compiling utf8_iter v1.1.0
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling icu_properties_data v2.4.0
+   Compiling num-bigint-dig v0.8.6
+   Compiling percent-encoding v2.3.2
+   Compiling askama v0.12.1
+   Compiling cargo-platform v0.1.9
+   Compiling form_urlencoded v1.2.3
+   Compiling toml v0.5.11
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling cargo_metadata v0.15.4
+   Compiling icu_locale_core v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling parking_lot_core v0.9.12
+   Compiling dashmap v6.2.1
+   Compiling icu_provider v2.4.0
+   Compiling rsa v0.9.10
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling futures-executor v0.3.34
+   Compiling uniffi_testing v0.28.3
+   Compiling thiserror v2.0.21
+   Compiling futures v0.3.34
+   Compiling idna_adapter v1.2.2
+   Compiling ssh-key v0.6.7
+   Compiling uniffi_udl v0.28.3
+   Compiling idna v1.1.0
+   Compiling clap v4.6.10
+   Compiling url v2.5.9
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+   Compiling easyssh-core v4.3.1 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyssh-c
+ore)
+   Compiling ureq v2.12.1
+   Compiling uniffi_bindgen v0.28.3
+   Compiling async-compat v0.2.7
+   Compiling tokio-stream v0.1.19
+   Compiling tokio-rustls v0.26.6
+   Compiling uniffi_core v0.28.3
+   Compiling tokio-util v0.7.20
+   Compiling russh-keys v0.45.0
+   Compiling russh-sftp v2.4.0
+   Compiling tokio-tungstenite v0.23.1
+   Compiling russh v0.45.0
+   Compiling uniffi v0.28.3
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:399:29
+    |
+399 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:408:29
+    |
+408 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:445:29
+    |
+445 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 5m 43s
+    Building x86_64 (x86_64-linux-android)
+   Compiling stable_deref_trait v1.2.1
+   Compiling smallvec v1.16.6
+   Compiling zerofrom v0.1.8
+   Compiling serde v1.0.230
+   Compiling tokio v1.54.1
+   Compiling litemap v0.8.3
+   Compiling utf_types v1.0.0
+   Compiling writeable v0.6.4
+   Compiling futures-util v0.3.34
+   Compiling yoke v0.8.4
+   Compiling icu_normalizer_data v2.4.0
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling utf8_iter v1.1.0
+   Compiling icu_properties_data v2.4.0
+   Compiling num-bigint-dig v0.8.6
+   Compiling percent-encoding v2.3.2
+   Compiling askama v0.12.1
+   Compiling parking_lot_core v0.9.12
+   Compiling tinystr v0.8.5
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling cargo-platform v0.1.9
+   Compiling toml v0.5.11
+   Compiling icu_collections v2.4.0
+   Compiling cargo_metadata v0.15.4
+   Compiling form_urlencoded v1.2.3
+   Compiling dashmap v6.2.1
+   Compiling icu_provider v2.4.0
+   Compiling thiserror v2.0.21
+   Compiling clap v4.6.10
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling futures-executor v0.3.34
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+   Compiling futures v0.3.34
+   Compiling easyssh-core v4.3.1 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyssh-c
+ore)
+   Compiling uniffi_testing v0.28.3
+   Compiling rsa v0.9.10
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling uniffi_udl v0.28.3
+   Compiling url v2.5.9
+   Compiling ssh-key v0.6.7
+   Compiling ureq v2.12.1
+   Compiling async-compat v0.2.7
+   Compiling tokio-stream v0.1.19
+   Compiling uniffi_core v0.28.3
+   Compiling uniffi_bindgen v0.28.3
+   Compiling tokio-util v0.7.20
+   Compiling tokio-rustls v0.26.6
+   Compiling tokio-tungstenite v0.23.1
+   Compiling russh-sftp v2.4.0
+   Compiling russh-keys v0.45.0
+   Compiling russh v0.45.0
+   Compiling uniffi v0.28.3
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:399:29
+    |
+399 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:408:29
+    |
+408 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:445:29
+    |
+445 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 5m 23s
+     Copying libraries to B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyssh-android\t
+arget\ndk-jniLibs
+== [2/4] host cdylib build锛坲niffi 鍏冩暟鎹彁鍙栫敤锛?=
+   Compiling stable_deref_trait v1.2.1
+   Compiling smallvec v1.16.6
+   Compiling zerofrom v0.1.8
+   Compiling serde v1.0.230
+   Compiling tokio v1.54.1
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling futures-util v0.3.34
+   Compiling yoke v0.8.4
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling utf8_iter v1.1.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_properties_data v2.4.0
+   Compiling cargo-platform v0.1.9
+   Compiling num-bigint-dig v0.8.6
+   Compiling percent-encoding v2.3.2
+   Compiling askama v0.12.1
+   Compiling parking_lot_core v0.9.12
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling cargo_metadata v0.15.4
+   Compiling form_urlencoded v1.2.3
+   Compiling icu_locale_core v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling toml v0.5.11
+   Compiling dashmap v6.2.1
+   Compiling thiserror v2.0.21
+   Compiling clap v4.6.10
+   Compiling icu_provider v2.4.0
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling uniffi_testing v0.28.3
+   Compiling futures-executor v0.3.34
+   Compiling rsa v0.9.10
+   Compiling futures v0.3.34
+   Compiling uniffi_udl v0.28.3
+   Compiling easyssh-core v4.3.1 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyssh-c
+ore)
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling url v2.5.9
+   Compiling ssh-key v0.6.7
+   Compiling uniffi_bindgen v0.28.3
+   Compiling ureq v2.12.1
+   Compiling async-compat v0.2.7
+   Compiling tokio-stream v0.1.19
+   Compiling uniffi_core v0.28.3
+   Compiling tokio-rustls v0.26.6
+   Compiling tokio-util v0.7.20
+   Compiling tokio-tungstenite v0.23.1
+   Compiling russh-keys v0.45.0
+   Compiling russh-sftp v2.4.0
+   Compiling russh v0.45.0
+   Compiling uniffi v0.28.3
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:399:29
+    |
+399 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:408:29
+    |
+408 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:445:29
+    |
+445 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 4m 14s
+== [3/4] uniffi-bindgen generate Kotlin ==
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 37s
+     Running `target\debug\uniffi-bindgen.exe generate --library B:\Users\ZhenAn\Documents\deepseek-harness\default-wor
+kspace\EasySSH\crates\easyssh-android\target\release\easyssh_android.dll --language kotlin --out-dir bindings\android`
+Warning: Unable to auto-format easyssh_android.kt using ktlint: Error { kind: NotFound, message: "program not found" }
+== [4/4] 闆嗘垚锛歴o 鈫?jniLibs锛孠otlin 鈫?app src java ==
+  copied arm64-v8a/libeasyssh_android.so
+  copied armeabi-v7a/libeasyssh_android.so
+  copied x86_64/libeasyssh_android.so
+  copied kotlin bindings 鈫?app\src\main\java\uniffi\
+== build-rust.ps1 done ==

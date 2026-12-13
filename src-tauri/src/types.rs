@@ -50,6 +50,16 @@ pub struct ConnectOpts {
     pub knock: Option<crate::knock::KnockCfg>,
     #[serde(default)]
     pub pre_connect_command: String,
+    /// v5.4/§3.2①：会话级 SSH 算法模式（strict 白名单 / legacy 兼容老服务器）。
+    /// 渲染端字段名 `compatMode`；旧数据/旧渲染端不传 → serde 默认 strict（向后兼容，
+    /// 无需迁移 configstate / backup_sync 的会话 schema）。
+    #[serde(default, alias = "compat_mode")]
+    pub compat_mode: crate::algo_policy::CompatMode,
+    /// v5.4/§1.2③ Phase 1：是否先用本机 SSH Agent（Windows OpenSSH 管道）做公钥认证。
+    /// 渲染端字段名 `useAgent`；缺省 false（旧配置/旧渲染端完全兼容）。
+    /// agent 不可用时 authenticate() 只 warn 一行并降级到原有流程，不会中断连接。
+    #[serde(default)]
+    pub use_agent: bool,
 }
 
 fn default_port() -> u16 {

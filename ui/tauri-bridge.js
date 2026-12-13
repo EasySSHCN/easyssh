@@ -170,6 +170,9 @@
     resize: (id, cols, rows) => invoke('ssh_resize', { id, cols, rows }).catch(() => {}),
     disconnect: (id) => invoke('ssh_disconnect', { id }).catch(() => {}),
     onData: (cb) => listen('ssh-data', (ev) => cb(ev.payload.id, ev.payload.data)),
+    /* §1.1③ Phase 2：trzsz 帧检测事件（后端识别到帧后不发 ssh-data，改发本事件）。
+       只做投递，不做任何确认/放行判断——授权一律由 js/trzsz-guard.js 弹窗问用户。 */
+    onTrzsz: (cb) => listen('trzsz:detected', (ev) => cb(ev.payload)),
     onClosed: (cb) => listen('ssh-closed', (ev) => {
       // v4.3.0:会话断开联动失效其 SFTP 通道缓存
       window.easyssh.__sftpCache.delete(ev.payload.id);

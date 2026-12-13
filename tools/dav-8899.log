@@ -1,0 +1,18 @@
+Running without configuration file.
+13:13:30.729 - WARNING : App wsgidav.mw.cors.Cors(None).is_disabled() returned True: skipping.
+13:13:31.423 - INFO    : WsgiDAV/4.4.1 Python/3.14.3 Windows-10-10.0.19045-SP0
+13:13:31.472 - INFO    : Lock manager:      LockManager(LockStorageDict)
+13:13:31.493 - INFO    : Property manager:  None
+13:13:31.515 - INFO    : Domain controller: SimpleDomainController()
+13:13:31.548 - INFO    : Registered DAV providers by route:
+13:13:31.568 - INFO    :   - '/:dir_browser': FilesystemProvider for path 'C:\\Users\\ZhenAn\\AppData\\Roaming\\Python\\Python314\\site-packages\\wsgidav\\dir_browser\\htdocs' (Read-Only) (anonymous)
+13:13:31.590 - INFO    :   - '/': FilesystemProvider for path 'B:\\Users\\ZhenAn\\Documents\\deepseek-harness\\default-workspace\\EasySSH\\tools\\davroot' (Read-Write) (anonymous)
+13:13:31.592 - WARNING : Basic authentication is enabled: It is highly recommended to enable SSL.
+13:13:31.593 - WARNING : Share '/' will allow anonymous write access.
+13:13:31.594 - WARNING : Share '/:dir_browser' will allow anonymous write access.
+13:13:31.595 - WARNING : Could not import lxml: using xml instead (up to 10% slower). Consider `pip install lxml`(see https://pypi.python.org/pypi/lxml).
+13:13:31.945 - INFO    : Running WsgiDAV/4.4.1 Cheroot/11.1.2 Python/3.14.3
+13:13:31.946 - INFO    : Serving on http://0.0.0.0:8899 ...
+13:13:40.454 - INFO    : 127.0.0.1 - (anonymous) - [2026-12-11 05:13:40] "GET /" elap=0.026sec -> 200 OK
+13:37:59.994 - INFO    : 127.0.0.1 - (anonymous) - [2026-12-11 05:37:59] "PUT /easyssh-backup.esshbak" length=2223, elap=0.007sec -> 204 No Content
+13:40:35.191 - INFO    : 127.0.0.1 - (anonymous) - [2026-12-11 05:40:35] "GET /easyssh-backup.esshbak" depth=0, elap=0.239sec -> 200 OK

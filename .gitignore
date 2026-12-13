@@ -102,3 +102,10 @@ ui-timing.json
 # readback、remote-ops、final-sweep），不是一次性取证件 → 不再按扩展名忽略（上轮过度收窄已回退）。
 # 取证件仍按下面的 docs/it-* 模式（json/xml/jpeg/png/txt/log/err）忽略。
 release-backup/
+
+# 大体积测试/日志产物（不入库；历史上已有，见 docs/核查 记录）
+docs/it-v535/logcat-live.txt
+docs/it-v535/logcat-live.err
+tools/ftproot/big100.bin
+dist/
+target/

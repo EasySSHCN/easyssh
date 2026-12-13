@@ -847,7 +847,16 @@
     "快捷方式位置:": "捷徑位置:",
     "固定失败: ": "釘選失敗: ",
     /* v5.2.x/F-R10-21:tooltip 详细手册外链 */
-    "详细手册 ↗": "詳細手冊 ↗"
+    "详细手册 ↗": "詳細手冊 ↗",
+    /* §1.1③ Phase 2:trzsz 检测确认闸门(js/trzsz-guard.js) */
+    "检测到 trzsz 文件传输请求，是否允许？": "偵測到 trzsz 檔案傳輸請求，是否允許？",
+    "允许": "允許",
+    "拒绝": "拒絕",
+    "已拒绝 trzsz 传输": "已拒絕 trzsz 傳輸",
+    "已授权（Phase 3 未实现实际传输）": "已授權（Phase 3 尚未實作實際傳輸）",
+    "来源会话：": "來源會話：",
+    "帧类型：": "幀類型：",
+    "允许后本阶段仅记录授权，不开始实际传输（Phase 3 未实现）。": "允許後本階段僅記錄授權，不開始實際傳輸（Phase 3 尚未實作）。"
   },
   'en': {
     /* E6 QR relay ctx.qr: context menu */
@@ -1716,7 +1725,16 @@
     "快捷方式位置:": "Shortcut location:",
     "固定失败: ": "Pinning failed: ",
     /* v5.2.x/F-R10-21:tooltip 详细手册外链 */
-    "详细手册 ↗": "Full manual ↗"
+    "详细手册 ↗": "Full manual ↗",
+    /* §1.1③ Phase 2: trzsz detection confirmation gate (js/trzsz-guard.js) */
+    "检测到 trzsz 文件传输请求，是否允许？": "Detected a trzsz file transfer request. Allow it?",
+    "允许": "Allow",
+    "拒绝": "Deny",
+    "已拒绝 trzsz 传输": "trzsz transfer denied",
+    "已授权（Phase 3 未实现实际传输）": "Authorized (Phase 3 actual transfer not implemented)",
+    "来源会话：": "Source session:",
+    "帧类型：": "Frame:",
+    "允许后本阶段仅记录授权，不开始实际传输（Phase 3 未实现）。": "Allowing now only records the authorization; no actual transfer starts (Phase 3 not implemented)."
   },
   'ko': {
     /* E6 QR 릴레이 ctx.qr: 컨텍스트 메뉴 */
@@ -2559,15 +2577,111 @@
     "快捷方式位置:": "바로 가기 위치:",
     "固定失败: ": "고정 실패: ",
     /* v5.2.x/F-R10-21:tooltip 详细手册外链 */
-    "详细手册 ↗": "상세 매뉴얼 ↗"
+    "详细手册 ↗": "상세 매뉴얼 ↗",
+    /* §1.1③ Phase 2: trzsz 감지 확인 게이트 (js/trzsz-guard.js) */
+    "检测到 trzsz 文件传输请求，是否允许？": "trzsz 파일 전송 요청이 감지되었습니다. 허용하시겠습니까?",
+    "允许": "허용",
+    "拒绝": "거부",
+    "已拒绝 trzsz 传输": "trzsz 전송을 거부했습니다",
+    "已授权（Phase 3 未实现实际传输）": "승인됨(Phase 3 실제 전송 미구현)",
+    "来源会话：": "원본 세션:",
+    "帧类型：": "프레임:",
+    "允许后本阶段仅记录授权，不开始实际传输（Phase 3 未实现）。": "현재 단계에서는 승인만 기록되며 실제 전송은 시작되지 않습니다(Phase 3 미구현)."
   }
+  };
+  /* ============================================================
+   * v5.4/§1.2③：认证方式「Agent」三态 + 首次风险确认
+   *
+   * 为什么单独放一张补丁表、不逐条塞进上面的 dict 块：
+   *   1) 上面三个语言块体积大、被多个并发任务同时追加，逐条插入极易冲突；
+   *   2) 这里用 Object.assign 合并，语义与直接写在 dict 里完全一致
+   *      （dict[loc][简体中文原文] = 译文），i18n.js 的零侵入替换照旧生效。
+   *
+   * 以下 4 个是任务要求的**命名键**，供 js/agent-chip.js 动态弹窗取值
+   * （动态文案无法用"整段中文原文相等"的方式查表，必须按键取）。 */
+  const extra = {
+    'zh-TW': {
+      "启用 SSH Agent 认证？": "啟用 SSH Agent 認證？",
+      "使用 Windows OpenSSH Agent 中的密钥认证；若 agent 未启动会降级到原有认证方式；远端无法借此签名，除非启用转发（本版未实现）。": "使用 Windows OpenSSH Agent 中的金鑰認證；若 agent 未啟動會降級到原有認證方式；遠端無法藉此簽章，除非啟用轉發（本版未實作）。",
+      "我已了解上述风险": "我已了解上述風險",
+      "启用 Agent": "啟用 Agent",
+      "使用 Windows OpenSSH Agent（本机 ssh-agent 服务）中的密钥，私钥不出 agent；agent 未启动时自动降级到原认证方式。": "使用 Windows OpenSSH Agent（本機 ssh-agent 服務）中的金鑰，私鑰不出 agent；agent 未啟動時自動降級到原認證方式。",
+      "已取消，保持原认证方式": "已取消，維持原認證方式"
+    },
+    'en': {
+      "启用 SSH Agent 认证？": "Enable SSH Agent authentication?",
+      "使用 Windows OpenSSH Agent 中的密钥认证；若 agent 未启动会降级到原有认证方式；远端无法借此签名，除非启用转发（本版未实现）。": "Uses the keys held by the Windows OpenSSH Agent. If the agent is not running, EasySSH falls back to the previous authentication method. A remote host cannot use your agent to sign on your behalf unless agent forwarding is enabled (not implemented in this version).",
+      "我已了解上述风险": "I understand the risks above",
+      "启用 Agent": "Use Agent",
+      "使用 Windows OpenSSH Agent（本机 ssh-agent 服务）中的密钥，私钥不出 agent；agent 未启动时自动降级到原认证方式。": "Uses keys from the Windows OpenSSH Agent (local ssh-agent service); private keys never leave the agent. If the agent is not running, EasySSH falls back to the previous method.",
+      "已取消，保持原认证方式": "Cancelled — keeping the previous authentication method"
+    },
+    'ko': {
+      "启用 SSH Agent 认证？": "SSH Agent 인증을 사용할까요?",
+      "使用 Windows OpenSSH Agent 中的密钥认证；若 agent 未启动会降级到原有认证方式；远端无法借此签名，除非启用转发（本版未实现）。": "Windows OpenSSH Agent에 보관된 키로 인증합니다. Agent가 실행 중이 아니면 기존 인증 방식으로 자동 전환(폴백)됩니다. 에이전트 포워딩을 켜지 않는 한 원격 서버는 이 서명 권한을 사용할 수 없습니다(이 버전에서는 미구현).",
+      "我已了解上述风险": "위 위험을 이해했습니다",
+      "启用 Agent": "Agent 사용",
+      "使用 Windows OpenSSH Agent（本机 ssh-agent 服务）中的密钥，私钥不出 agent；agent 未启动时自动降级到原认证方式。": "Windows OpenSSH Agent(로컬 ssh-agent 서비스)의 키를 사용합니다. 개인 키는 agent 밖으로 나가지 않으며, agent가 실행 중이 아니면 기존 인증 방식으로 자동 전환됩니다.",
+      "已取消，保持原认证方式": "취소되었습니다 — 기존 인증 방식을 유지합니다"
+    }
+  };
+  for (const loc of Object.keys(extra)) {
+    if (!dict[loc]) dict[loc] = {};
+    Object.assign(dict[loc], extra[loc]);
+  }
+
+  /* 命名键表：`auth.agent` 系列（任务要求的 4 个键 + 本实现额外用到的提示/取消文案）。
+   * 新增按键取值：tk(loc, 'auth.agent')；缺键时回落英文，再回落调用方给的 fallback。 */
+  const keyed = {
+    'auth.agent': {
+      'zh-CN': 'Agent', 'zh-TW': 'Agent', 'en': 'Agent', 'ko': 'Agent'
+    },
+    'auth.agentRiskTitle': {
+      'zh-CN': '启用 SSH Agent 认证？',
+      'zh-TW': '啟用 SSH Agent 認證？',
+      'en': 'Enable SSH Agent authentication?',
+      'ko': 'SSH Agent 인증을 사용할까요?'
+    },
+    'auth.agentRiskBody': {
+      'zh-CN': '使用 Windows OpenSSH Agent 中的密钥认证；若 agent 未启动会降级到原有认证方式；远端无法借此签名，除非启用转发（本版未实现）。',
+      'zh-TW': '使用 Windows OpenSSH Agent 中的金鑰認證；若 agent 未啟動會降級到原有認證方式；遠端無法藉此簽章，除非啟用轉發（本版未實作）。',
+      'en': 'Uses the keys held by the Windows OpenSSH Agent. If the agent is not running, EasySSH falls back to the previous authentication method. A remote host cannot use your agent to sign on your behalf unless agent forwarding is enabled (not implemented in this version).',
+      'ko': 'Windows OpenSSH Agent에 보관된 키로 인증합니다. Agent가 실행 중이 아니면 기존 인증 방식으로 자동 전환(폴백)됩니다. 에이전트 포워딩을 켜지 않는 한 원격 서버는 이 서명 권한을 사용할 수 없습니다(이 버전에서는 미구현).'
+    },
+    'auth.agentRiskAck': {
+      'zh-CN': '我已了解上述风险',
+      'zh-TW': '我已了解上述風險',
+      'en': 'I understand the risks above',
+      'ko': '위 위험을 이해했습니다'
+    },
+    'auth.agentHint': {
+      'zh-CN': '使用 Windows OpenSSH Agent（本机 ssh-agent 服务）中的密钥，私钥不出 agent；agent 未启动时自动降级到原认证方式。',
+      'zh-TW': '使用 Windows OpenSSH Agent（本機 ssh-agent 服務）中的金鑰，私鑰不出 agent；agent 未啟動時自動降級到原認證方式。',
+      'en': 'Uses keys from the Windows OpenSSH Agent (local ssh-agent service); private keys never leave the agent. If the agent is not running, EasySSH falls back to the previous method.',
+      'ko': 'Windows OpenSSH Agent(로컬 ssh-agent 서비스)의 키를 사용합니다. 개인 키는 agent 밖으로 나가지 않으며, agent가 실행 중이 아니면 기존 인증 방식으로 자동 전환됩니다.'
+    },
+    'auth.agentCancelled': {
+      'zh-CN': '已取消，保持原认证方式',
+      'zh-TW': '已取消，維持原認證方式',
+      'en': 'Cancelled — keeping the previous authentication method',
+      'ko': '취소되었습니다 — 기존 인증 방식을 유지합니다'
+    }
   };
   const api = {
     names,
     dict,
+    keyed,
     t: function (loc, zh) {
       const d = dict[loc];
       return (d && Object.prototype.hasOwnProperty.call(d, zh)) ? d[zh] : zh;
+    },
+    /** 命名键取值（v5.4/§1.2③）：loc → en → fallback → key */
+    tk: function (loc, key, fallback) {
+      const row = keyed[key];
+      if (!row) return fallback || key;
+      if (row[loc]) return row[loc];
+      if (row.en) return row.en;
+      return fallback || key;
     }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

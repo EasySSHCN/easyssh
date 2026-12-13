@@ -46,6 +46,10 @@ impl ConfigState {
     /// 读取 config.json（解密密码字段后返回给渲染端）。
     /// v4 修复：使用进程内已解包 DEK——启用主密码后 config.key 已被 .bak 包裹，
     /// 必须用内存中的 DEK 解密（与 3.x getDek 行为一致），否则渲染端拿到密文。
+    /// 方案 §3.1③b：`easyssh_core` 的 `ConfigStore::load_with_dek` 现在**同时**解密
+    /// `sessions[]` 与 `settings`（同一张秘密表 + 同一遍历入口），因此
+    /// `settings.webdavCfg.password` / `settings.geoToken` 到这里已是明文；
+    /// 读路径只认 `enc:v1:` 前缀，旧配置里的明文原样返回（不会因升级而读不出来）。
     pub fn load_value(&self) -> Result<Value, String> {
         let dek = self.unwrapped.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cfg = self.store.load_with_dek(dek.as_ref().map(|z| z.as_slice()))?;
@@ -60,7 +64,10 @@ impl ConfigState {
         Ok(json!({ "sessions": sessions, "settings": cfg.settings }))
     }
 
-    /// 保存 config.json（密码字段自动加密落盘）
+    /// 保存 config.json（密码字段自动加密落盘）。
+    /// 方案 §3.1③b：`settings` 段已纳入秘密表，`store.save`（`crypt_config_secrets`）
+    /// 会在落盘前把 `settings.webdavCfg.password` / `settings.geoToken` 一并加密，
+    /// 因此本函数**无需**再对 settings 单独加密（网关凭据那一步仍保留，幂等不双重加密）。
     pub fn save_value(&self, sessions: Value, settings: Value) -> Result<(), String> {
         let dek = self.dek()?;
         let mut sessions = sessions;

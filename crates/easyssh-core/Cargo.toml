@@ -16,6 +16,9 @@ ed25519-dalek = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "1"
+# 方案 §4.3①：结构化日志（tracing 生态；不用 tracing-appender——自写 MakeWriter，见 logging.rs 头注释）
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "registry"] }
 # R-20261203-002/S-02（UPGRADE-PLAN §3.3 收口）：DEK 与明文敏感缓冲用后即清
 zeroize = { version = "1", features = ["alloc", "derive"] }
 

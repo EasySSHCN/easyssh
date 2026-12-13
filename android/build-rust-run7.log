@@ -1,0 +1,316 @@
+﻿== [1/4] cargo ndk build (release) x arm64-v8a armeabi-v7a x86_64 ==
+powershell :     Building arm64-v8a (aarch64-linux-android)
+所在位置 行:1 字符: 284
++ ... ../android; powershell -NoProfile -ExecutionPolicy Bypass -File build ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Building ar...-linux-android):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:427:29
+    |
+427 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:436:29
+    |
+436 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:478:29
+    |
+478 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 4m 29s
+    Building armeabi-v7a (armv7-linux-androideabi)
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:427:29
+    |
+427 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:436:29
+    |
+436 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:478:29
+    |
+478 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 5m 31s
+    Building x86_64 (x86_64-linux-android)
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:427:29
+    |
+427 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:436:29
+    |
+436 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:478:29
+    |
+478 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 4m 00s
+     Copying libraries to B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyssh-android\t
+arget\ndk-jniLibs
+== [2/4] host cdylib build锛坲niffi 鍏冩暟鎹彁鍙栫敤锛?=
+   Compiling easyssh-android v0.1.0 (B:\Users\ZhenAn\Documents\deepseek-harness\default-workspace\EasySSH\crates\easyss
+h-android)
+warning: unused doc comment
+  --> src\lib.rs:35:1
+   |
+35 | /// UniFFI scaffolding（namespace = easyssh_android）
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ rustdoc does not generate documentation for macro invocation
+s
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> src\tunnel.rs:120:55
+    |
+120 |         let provider = Arc::new(rustls::crypto::ring::default_provider());
+    |                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:616:9
+    |
+616 |     let mut private_bytes = if encrypted {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src\ppk.rs:635:9
+    |
+635 |     let mut ppk_plain = PpkFile {
+    |         ----^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:427:29
+    |
+427 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:436:29
+    |
+436 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: value assigned to `closed_sent` is never read
+   --> src\ssh.rs:478:29
+    |
+478 | ...                   closed_sent = true;
+    |                       ^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+warning: constant `CONNECT_TIMEOUT` is never used
+  --> src\ssh.rs:28:7
+   |
+28 | const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `easyssh-android` (lib) generated 8 warnings (run `cargo fix --lib -p easyssh-android` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 3m 47s
+== [3/4] uniffi-bindgen generate Kotlin ==
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.62s
+     Running `target\debug\uniffi-bindgen.exe generate --library B:\Users\ZhenAn\Documents\deepseek-harness\default-wor
+kspace\EasySSH\crates\easyssh-android\target\release\easyssh_android.dll --language kotlin --out-dir bindings\android`
+Warning: Unable to auto-format easyssh_android.kt using ktlint: Error { kind: NotFound, message: "program not found" }
+== [4/4] 闆嗘垚锛歴o 鈫?jniLibs锛孠otlin 鈫?app src java ==
+  copied arm64-v8a/libeasyssh_android.so
+  copied armeabi-v7a/libeasyssh_android.so
+  copied x86_64/libeasyssh_android.so
+  copied kotlin bindings 鈫?app\src\main\java\uniffi\
+== build-rust.ps1 done ==

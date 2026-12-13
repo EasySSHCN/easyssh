@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
  * sessions.js — 会话列表（从 renderer.js 提取）
  * 职责：会话列表渲染、分组/搜索/备注/颜色、右键菜单、克隆、
  *       编辑弹窗、新建分组、导入导出、标签颜色联动。
@@ -8,6 +8,8 @@ import { tabs, sessions, pendingSess, setPendingSess, sessKey, sessSecretFields,
 import { fillKnockForm } from './knock.js'; // R-20261122-001 端口敲门
 import { saveSessionsGuard } from './masterpw.js';
 import { fillGatewayForm } from './gateway.js';
+// v5.4/§1.2③：认证三态的读取（会话记录 → 表单）与列表认证列文案
+import { authLabel, sessionAuthMode, setAuthMode } from './agent-chip.js';
 
 /* ---------- v2.9.0 会话分组 / 搜索 / 备注 / 颜色 / 导入导出 / 克隆 ---------- */
 // 空分组持久保存(localStorage,轻量便携;随会话保存的分组名不需要额外存储)
@@ -77,7 +79,10 @@ function makeSessionLi(s, i) {
   li.innerHTML = '<span class="sess-main">'
     + '<span class="sess-name">' + (s.color ? '<span class="dot" style="background:' + escH(s.color) + '"></span>' : '') + escH(displayName) + '</span>'
     + (s.note ? '<span class="sess-note">' + escH(s.note) + '</span>' : '')
-    + '</span><span class="del" title="删除" aria-label="删除会话"><svg class="icon"><use href="#i-trash"/></svg></span>';
+    // v5.4/§1.2③：认证列——Agent 会话必须显示「Agent」，不得显示成「密钥」
+    // （authLabel 内部先判 use_agent，再判 authtype，见 js/agent-chip.js）
+    + '</span><span class="sess-auth" title="认证方式">' + escH(authLabel(s)) + '</span>'
+    + '<span class="del" title="删除" aria-label="删除会话"><svg class="icon"><use href="#i-trash"/></svg></span>';
   if (s.note) li.title = s.note; // 备注悬停提示
   li.addEventListener('click', (e) => {
     if (e.target.closest('.del')) { // v5(M3):closest 兼容内嵌 SVG 图标
@@ -113,13 +118,17 @@ function fillConnectForm(s) {
   form.host.value = s.host; form.port.value = s.port || 22;
   form.username.value = s.username;
   // 按保存时的认证方式恢复表单(默认兼容旧记录:password)
-  const at = s.authtype === 'key' && s.privateKey ? 'key' : 'password';
-  form.authtype.value = at;
-  form.authtype.dispatchEvent(new Event('change'));
-  form.password.value = at === 'password' ? (s.password || '') : '';
-  form.privateKey.value = at === 'key' ? (s.privateKey || '') : '';
-  form.passphrase.value = at === 'key' ? (s.passphrase || '') : '';
-  (at === 'password' ? form.password : form.privateKey).focus();
+  // v5.4/§1.2③：Agent 会话由 sessionAuthMode 优先识别（use_agent 优先于 authtype/privateKey），
+  // 走 setAuthMode 程序化切换——回填不是"首次选择"，不触发风险确认弹窗。
+  const at = sessionAuthMode(s);
+  setAuthMode(at);
+  // 三个凭据字段一律按记录实际值回填（Agent 记录保存时已置空），
+  // 避免上一条会话的私钥路径/口令残留到本会话，同时保证"切回原方式"能拿到记录里的原值。
+  form.password.value = s.password || '';
+  form.privateKey.value = s.privateKey || '';
+  form.passphrase.value = s.passphrase || '';
+  const focusEl = at === 'key' ? form.privateKey : (at === 'password' ? form.password : null);
+  if (focusEl) focusEl.focus();
   // R-20261120-005 ③:会话含网关配置时回填折叠区(无 gateway 字段则复位为默认)
   fillGatewayForm(s.gateway);
   // R-20261122-001:会话含敲门/前置命令配置时回填折叠区(无字段则复位为默认)
@@ -415,6 +424,21 @@ async function mergeExternal(list, groupLabel) {
   if (!added && skipped) $('#statusBar').textContent = '导入完成(' + groupLabel + '):未发现新会话(全部为重复或无效条目)';
 }
 
+// 方案 §1.4②：导入走 Rust 侧解析（easyssh_core::sshconfig），不再用下方旧解析器。
+// 与后端契约：{ alias, hostname, user, port, identity_file, proxy_jump, proxy_command, is_pattern }
+async function importSshConfigText(text) {
+  const hosts = await window.__TAURI__.core.invoke('import_ssh_config_text', { text });
+  return (hosts || []).map(h => ({
+    name: h.alias,
+    host: h.hostname || h.alias,
+    username: h.user || '',
+    port: h.port || 22,
+    identityFile: h.identity_file || '',
+    proxyJump: h.proxy_jump || '',
+    proxyCommand: h.proxy_command || '',
+  }));
+}
+
 // OpenSSH config 解析:Host 块 → HostName/User/Port(通配符与 Host* 行跳过)
 function parseSshConfig(text) {
   const out = [];
@@ -514,7 +538,7 @@ async function importExternal(src) {
     const path = Array.isArray(paths) ? paths[0] : paths;
     if (!path) return;
     const text = (await window.easyssh.readTextFile(path)).replace(/^\uFEFF/, '');
-    if (src === 'sshconfig') await mergeExternal(parseSshConfig(text), label);
+    if (src === 'sshconfig') await mergeExternal(await importSshConfigText(text), label);
     else {
       let data;
       try { data = JSON.parse(text); } catch { $('#statusBar').textContent = '导入失败:文件不是有效的 JSON(Termius 需导出 JSON 格式)'; return; }

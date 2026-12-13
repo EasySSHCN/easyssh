@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin.html
+Disallow: /feedback-admin.html
+Disallow: /gw-admin.html
+Disallow: /api/
+
+Sitemap: https://easyssh.cn/sitemap.xml

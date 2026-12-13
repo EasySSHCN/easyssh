@@ -13,6 +13,7 @@ use russh::client::Handle;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+use crate::algo_policy::{describe_connect_error, preferred_for, CompatMode};
 use crate::configstate::ConfigState;
 use crate::gateway::{gateway_from_record, gateway_stream, GatewayCfg};
 use crate::ssh::{authenticate, ClientHandler};
@@ -272,11 +273,15 @@ pub async fn proxy_tcp(proxy: Option<&ProxyCfg>, host: &str, port: u16) -> Resul
 
 /* ---------- 跳板链隧道 ---------- */
 
-fn hop_config() -> Arc<russh::client::Config> {
-    Arc::new(russh::client::Config {
+/// v5.4/§3.2①：跳板腿的 russh 配置。算法白名单与直连**共用同一实现**
+/// （`algo_policy::preferred_for`），禁止在此另写一份列表。
+fn hop_config(mode: CompatMode) -> Arc<russh::client::Config> {
+    let mut cfg = russh::client::Config {
         keepalive_interval: Some(std::time::Duration::from_secs(10)),
         ..Default::default()
-    })
+    };
+    cfg.preferred = preferred_for(mode);
+    Arc::new(cfg)
 }
 
 /// 建立到 (host, port) 的隧道流：
@@ -288,10 +293,11 @@ pub async fn tunnel_stream(
     proxy: Option<&ProxyCfg>,
     host: &str,
     port: u16,
+    mode: CompatMode,
 ) -> Result<GenericStream, String> {
     let hop_total = hops.len();
     // async fn 递归需要装箱
-    Box::pin(tunnel_stream_inner(hops, proxy, host, port, 0, hop_total)).await
+    Box::pin(tunnel_stream_inner(hops, proxy, host, port, 0, hop_total, mode)).await
 }
 
 /// 阶段推断：TCP 连接腿上的错误默认按 TCP 不通分类（Unknown 兜底同 TCP）；
@@ -317,6 +323,7 @@ async fn tunnel_stream_inner(
     port: u16,
     hop_index: usize, // 当前段在完整链中的 0 基下标（原始链绝对位置）
     hop_total: usize, // 完整链总跳数
+    mode: CompatMode, // v5.4/§3.2①：目标会话的算法模式，整条跳板链沿用
 ) -> Result<GenericStream, String> {
     match hops.split_first() {
         None => {
@@ -339,14 +346,15 @@ async fn tunnel_stream_inner(
                 h.port,
                 hop_index + 1,
                 hop_total,
+                mode,
             ))
             .await?;
             let handler = ClientHandler::new(None, h.password.clone());
             let mut handle: Handle<ClientHandler> =
-                russh::client::connect_stream(hop_config(), up, handler)
+                russh::client::connect_stream(hop_config(mode), up, handler)
                     .await
                     .map_err(|e| {
-                        let es = e.to_string();
+                        let es = describe_connect_error(&e);
                         let k = hop_kind_at_handshake(&es);
                         hop_err_msg(hop_index, hop_total, &addr, &es, k)
                     })?;
@@ -356,6 +364,9 @@ async fn tunnel_stream_inner(
                 &h.password,
                 h.private_key.as_deref(),
                 h.passphrase.as_deref(),
+                // v5.4/§1.2③ Phase 1：跳板腿沿用其自身存下的凭据，不启用本机 agent
+                // （agent 认证只作用于目标会话；把跳板也接 agent 属后续评估项）
+                false,
             )
             .await
             .map_err(|e| {
@@ -385,6 +396,7 @@ pub async fn open_stream(
     host: &str,
     port: u16,
     user: &str,
+    mode: CompatMode,
 ) -> Result<GenericStream, String> {
     let (proxy, hops, gateway) = resolve_network(config, host, port, user)?;
     if let Some(gw) = gateway.filter(|g| g.enabled()) {
@@ -402,7 +414,7 @@ pub async fn open_stream(
         }
         return Err(primary_err);
     }
-    tunnel_stream(&hops, proxy.as_ref(), host, port).await
+    tunnel_stream(&hops, proxy.as_ref(), host, port, mode).await
 }
 
 /* ---------- 单元测试 ---------- */

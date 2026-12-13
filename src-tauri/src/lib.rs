@@ -1,5 +1,7 @@
 /* EasySSH v4 (Tauri 2) — lib 入口（桌面 main.rs 与移动端共用 run()；IPC 命令兼容 3.x preload.js API 语义） */
 
+mod algo_policy; // v5.4/§3.2①:SSH 算法白名单 + 兼容模式(直连与跳板链共用 preferred_for)
+mod agent; // v5.4/§1.2③ Phase 1:本机 SSH Agent(Windows OpenSSH 命名管道)公钥认证；转发属 Phase 2
 mod backup_sync; // v5.2.x:配置打包导出导入(.esshbak) + WebDAV 云同步
 mod feedback;
 mod gateway; // v5.3/R-20261120-005(②):客户端网关接入(easyrdp-gateway WSS 隧道)
@@ -61,11 +63,99 @@ async fn gateway_test_auth(cfg: serde_json::Value) -> Result<serde_json::Value, 
     Ok(serde_json::json!({ "ok": true, "tokenTtlSeconds": gateway::TOKEN_TTL_SECONDS }))
 }
 
+/* ---------- 方案 §3.3④：会话锁定（状态机在 easyssh-core::lockout；热键注册/前端接线属后续任务） ---------- */
+
+/// 全局锁定管理器（进程内单例）。锁屏状态是应用级而非会话级，故不挂 AppState，
+/// 用 OnceLock 静态持有，最小化对 run() 的改动。
+static LOCKOUT: std::sync::OnceLock<Mutex<easyssh_core::lockout::LockoutManager>> =
+    std::sync::OnceLock::new();
+
+fn lockout_mgr() -> &'static Mutex<easyssh_core::lockout::LockoutManager> {
+    LOCKOUT.get_or_init(|| Mutex::new(easyssh_core::lockout::LockoutManager::new(
+        easyssh_core::lockout::LockoutPolicy::default(),
+    )))
+}
+
+/// 记录用户活动（前端在按键/鼠标事件时调用）：重置闲置计时，防止自动锁。
+#[tauri::command]
+fn session_lock_touch() -> Result<(), String> {
+    lockout_mgr().lock().touch();
+    Ok(())
+}
+
+/// 手动锁定（快捷键/菜单触发）。已锁定时返回错误文本（LockError::AlreadyLocked）。
+#[tauri::command]
+fn session_lock() -> Result<(), String> {
+    lockout_mgr().lock().lock().map_err(|e| format!("{e:?}"))
+}
+
+/// 解锁：`passphrase` 与调用方（前端/配置）传入的 `expected` 比对，成功解除锁定。
+#[tauri::command]
+fn session_unlock(passphrase: String, expected: String) -> Result<(), String> {
+    lockout_mgr().lock().unlock(&passphrase, &expected).map_err(|e| format!("{e:?}"))
+}
+
+/// 锁定状态查询：{ locked, shouldLock, lockShortcut, idleTimeoutSecs }。
+#[tauri::command]
+fn session_lock_status() -> Result<serde_json::Value, String> {
+    let m = lockout_mgr().lock();
+    Ok(serde_json::json!({
+        "locked": m.is_locked(),
+        "shouldLock": m.should_lock(),
+        "lockShortcut": m.policy.lock_shortcut,
+        "idleTimeoutSecs": m.policy.idle_timeout_secs,
+    }))
+}
+
+/* ---------- 方案 §4.3①：日志级别运行时可调 ---------- */
+
+/// 运行时调整日志级别（前端设置页调用）。`level` ∈ trace|debug|info|warn|error（大小写不敏感）。
+#[tauri::command]
+fn set_log_level(level: String) -> Result<(), String> {
+    match easyssh_core::logging::LogLevel::parse(&level) {
+        Some(l) => {
+            easyssh_core::logging::set_level(l);
+            Ok(())
+        }
+        None => Err(format!("无效日志级别: {level}（可选 trace/debug/info/warn/error）")),
+    }
+}
+
 /* ---------- 版本 ---------- */
 
 #[tauri::command]
 fn get_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+/* ---------- 方案 §1.4②：导入 ~/.ssh/config ---------- */
+
+/// 解析 OpenSSH 客户端配置并返回可导入的主机列表。
+///
+/// - `path` 为空时读用户主目录下的 `.ssh/config`（`USERPROFILE` 优先，其次 `HOME`）；
+/// - **过滤掉通配段**（`Host *` / `!x` 等 `is_pattern=true` 的条目），只返回具体主机；
+/// - 解析在 `easyssh_core::sshconfig`，本命令只负责路径解析与过滤，便于单测覆盖纯逻辑。
+#[tauri::command]
+fn import_ssh_config(path: Option<String>) -> Result<Vec<easyssh_core::sshconfig::SshConfigHost>, String> {
+    let p = match path {
+        Some(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+        _ => {
+            let home = std::env::var("USERPROFILE")
+                .or_else(|_| std::env::var("HOME"))
+                .map_err(|_| "无法定位用户主目录（USERPROFILE/HOME 均未设置）".to_string())?;
+            std::path::Path::new(&home).join(".ssh").join("config")
+        }
+    };
+    easyssh_core::sshconfig::parse_importable_hosts_file(&p)
+        .map_err(|e| format!("读取 {} 失败: {e}", p.display()))
+}
+
+
+/// 解析 OpenSSH 配置**文本**并返回可导入主机（前端已读文件内容时用这条，避免二次落盘）。
+/// 过滤逻辑统一在 `easyssh_core::sshconfig::parse_importable_hosts`（通配段剔除）。
+#[tauri::command]
+fn import_ssh_config_text(text: String) -> Vec<easyssh_core::sshconfig::SshConfigHost> {
+    easyssh_core::sshconfig::parse_importable_hosts(&text)
 }
 
 /* ---------- 会话/设置持久化（config.json 兼容 3.x） ---------- */
@@ -292,6 +382,15 @@ pub fn run() {
     // v5(M1)/F-M1-02：`--upgraded` 启动时跳过 .bak 清理（15s 健康自检窗口内保留回滚材料），
     // 由看护线程在自检通过后统一清理；`--rollback` 启动（已回滚完成的旧版）同样跳过。
     let cfg_dir = configstate::default_base_dir();
+    // 方案 §4.3①：结构化日志初始化（run() 早期一次；幂等语义——重复调用仅调级）。
+    // 目录取 <配置目录>\logs，与 config.json 同盘便于便携包一致性。
+    if let Err(e) = easyssh_core::logging::init_logging(&easyssh_core::logging::LogConfig {
+        level: easyssh_core::logging::LogLevel::Info,
+        dir: cfg_dir.join("logs"),
+        max_days: 7,
+    }) {
+        eprintln!("[logging] init failed: {e}");
+    }
     {
         let base = &cfg_dir;
         let skip_bak = upgraded_ver.is_some() || rollback_ver.is_some();
@@ -470,6 +569,15 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            // 方案 §3.3④：会话锁定（状态机在 easyssh-core::lockout；热键/前端接线后续任务）
+            session_lock,
+            session_unlock,
+            session_lock_status,
+            // 方案 §4.3①：日志级别运行时可调
+            set_log_level,
+            // 方案 §1.4②：导入 ~/.ssh/config（解析在 easyssh-core::sshconfig，命令层只做路径与过滤）
+            import_ssh_config,
+            import_ssh_config_text,
             get_version,
             // v5.3/R-20261120-005(②):网关健康探测 + 网关认证入口(OTP 重连走 ssh_connect 正常路径)
             gateway_health_check,

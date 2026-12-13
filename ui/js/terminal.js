@@ -6,11 +6,18 @@
  * ============================================================ */
 /* global Terminal, FitAddon, SearchAddon */
 import { $ } from './dom.js';
+import { sanitizeTitle } from './title-sanitize.js'; // §3.3⑤ OSC 标题注入防护(纯函数,无 DOM 依赖)
 import { tabs, activeId, setActiveId, sessions, pendingSess, setPendingSess, ver, appSettings } from './state.js';
 import { masterLocked, saveSessionsGuard } from './masterpw.js';
 import { renderSessions } from './sessions.js';
 import { collectGatewayForm, resetGatewayForm } from './gateway.js';
 import { collectKnockForm, resetKnockForm, knockFailHint } from './knock.js'; // R-20261122-001 端口敲门
+// v5.4/§1.2③ Phase 1：认证方式第三态 Agent（首选项风险确认 + 回滚 + 记录/连接字段映射）
+import {
+  AUTH_AGENT, AUTH_KEY, AUTH_PASSWORD,
+  authSwitch, initAgentChip, setAuthMode,
+  connectAuthFields, authRecordFields,
+} from './agent-chip.js';
 import './palette.js'; // v5(M4) F-M4-05 全局命令面板(副作用引入:注册 Ctrl+Shift+P 全局快捷键)
 
 /* ---------- xterm ----------
@@ -118,6 +125,10 @@ function makePaneTerm(tab, pane) {
   term.onResize(({ cols, rows }) => {
     if (pane.id && !pane.disconnected) window.easyssh.resize(pane.id, cols, rows);
   });
+  // §3.3⑤ OSC 标题注入防护:xterm 只在 OSC 0/OSC 2 时触发 onTitleChange(OSC 1 仅改图标名),
+  // 这是远端标题进入前端的唯一入口 —— 必须经 applyRemoteTitle → sanitizeTitle 才能落到
+  // 标签页/窗口标题/aria-label;任何新增标题展示点都要走同一出口,不得直接读 raw。
+  term.onTitleChange((raw) => applyRemoteTitle(tab, pane, raw));
 
   pane.term = term;
   pane.fit = fit;
@@ -316,6 +327,10 @@ function setActivePane(tab, pane) {
   tab.activePane = idx;
   tab.panes.forEach((p) => p.el.classList.toggle('active-pane', p === pane));
   syncTabPrimaryId(tab);
+  // §3.3⑤:切换窗格后,标签页/窗口标题跟着活动窗格的(已净化)标题走
+  tab.remoteTitle = pane.remoteTitle || '';
+  updateTabTitle(tab);
+  if (tabs.get(activeId) === tab) updateDocumentTitle();
   $('#statusBar').textContent = pane.disconnected
     ? pane.name + ' 已断开 — 在终端按回车重连'
     : '已连接: ' + tab.name + (tab.panes.length > 1 ? '(窗格 ' + (idx + 1) + '/' + tab.panes.length + ')' : '');
@@ -430,7 +445,7 @@ function addMirrorPane(tab) {
   const pane = addPaneShell(tab);
   pane.mirror = src;
   pane.el.classList.add('mirror');
-  pane.el.title = '只读镜像: ' + (src.name || tab.name);
+  pane.el.title = '只读镜像: ' + sanitizeTitle(src.name || tab.name, 'EasySSH'); // §3.3⑤:标题属性同样走净化
   (src._mirrors = src._mirrors || []).push(pane);
   try { pane.term.options.cursorBlink = false; } catch {}
   pane.term.write('\x1b[36m[只读镜像] 实时同步: ' + (src.name || tab.name) + '(输入已禁用)\x1b[0m\r\n');
@@ -587,6 +602,7 @@ function activate(id) {
     // 活动窗格换绑 tab.id 后再 fit(布局切换/标签切换后所有窗格尺寸都可能过期)
     setActivePane(t, t.panes[t.activePane]);
   }
+  updateDocumentTitle(); // §3.3⑤:窗口标题始终取净化后的活动标签标题(无标签 → 兜底 EasySSH)
 }
 
 function closeTab(id) {
@@ -601,6 +617,7 @@ function closeTab(id) {
   const remaining = [...tabs.keys()];
   if (remaining.length) activate(remaining[remaining.length - 1]);
   else { $('#connectPanel').style.display = 'block'; $('#statusBar').textContent = 'EasySSH ' + ver + ' — 就绪'; }
+  updateDocumentTitle(); // §3.3⑤:最后一个标签关闭后回到兜底标题,不残留已关闭会话的远端标题
 }
 
 /* ---------- tab bar ---------- */
@@ -636,11 +653,56 @@ function refreshTabLabelColors() {
   }
 }
 window.addEventListener('easyssh-theme-change', refreshTabLabelColors);
+/* ---------- §3.3⑤ 标题落地口(唯一) ----------
+ * 落地规则:远端 OSC 0/OSC 2 标题先过 sanitizeTitle(去 C0/C1、去换行、去孤立代理项与
+ * U+2028/2029、按码点截断 200、trim、空则兜底),再写 DOM;且一律 textContent /
+ * setAttribute,不用 innerHTML —— 因此 HTML 片段只会作为纯文本显示,不会被解析。 */
+function updateTabTitle(tab) {
+  if (!tab) return;
+  const safe = sanitizeTitle(tab.remoteTitle || tab.name, 'EasySSH');
+  if (tab.tabEl) {
+    const label = tab.tabEl.querySelector('.tab-title');
+    if (label) label.textContent = safe;
+    tab.tabEl.title = safe;
+    tab.tabEl.setAttribute('aria-label', '终端标签: ' + safe);
+  }
+}
+
+/* 窗口标题:与「当前活动标签」同源,只写净化后的文本(Tauri 窗口标题跟随 document.title) */
+function updateDocumentTitle() {
+  const tab = tabs.get(activeId);
+  document.title = sanitizeTitle(tab && (tab.remoteTitle || tab.name), 'EasySSH');
+}
+
+/* 远端标题(OSC 0/2)→ 净化 → 标签页 + 窗口标题;镜像窗格与数据源同流,不抢标题 */
+function applyRemoteTitle(tab, pane, raw) {
+  if (!pane) return;
+  const safe = sanitizeTitle(raw, sanitizeTitle(tab && tab.name, 'EasySSH'));
+  pane.remoteTitle = safe; // 每个窗格各自记住自己的(已净化)标题
+  if (pane.mirror) return;
+  // 分屏下只有「活动窗格」的标题能代表当前标签,避免多窗格互相覆盖
+  if (!tab || !tab.panes || tab.panes[tab.activePane] !== pane) return;
+  tab.remoteTitle = safe;
+  updateTabTitle(tab);
+  if (tabs.get(activeId) === tab) updateDocumentTitle();
+}
+
 function addTabEl(tab) {
   const el = document.createElement('div');
   el.className = 'tab';
   el.dataset.id = tab.id;
-  el.innerHTML = '<span>' + tab.name + '</span><span class="x" title="关闭标签" aria-label="关闭标签"><svg class="icon"><use href="#i-x"/></svg></span>';
+  // §3.3⑤:标签文字一律走 textContent(不再拼 innerHTML)——会话名/远端标题都不进 HTML 解析
+  const label = document.createElement('span');
+  label.className = 'tab-title';
+  label.textContent = sanitizeTitle(tab.name, 'EasySSH');
+  const close = document.createElement('span');
+  close.className = 'x';
+  close.title = '关闭标签';
+  close.setAttribute('aria-label', '关闭标签');
+  close.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>'; // 静态常量,无外部数据
+  el.append(label, close);
+  el.title = label.textContent;
+  el.setAttribute('aria-label', '终端标签: ' + label.textContent);
   // v2.9.0:会话设置了标签颜色则应用到标签页标题;用户反馈修复:按主题对比度校正(浅色压深/深色提亮)
   if (tab.color) el.style.color = tabLabelColor(tab.color);
   el.addEventListener('click', (e) => {
@@ -830,12 +892,19 @@ async function reconnectPane(tab, pane) {
 }
 
 /* ---------- 连接表单提交 ---------- */
-$('#authtype').addEventListener('change', (e) => {
-  const key = e.target.value === 'key';
-  $('#pwLabel').style.display = key ? 'none' : 'flex';
-  $('#keyLabel').style.display = key ? 'flex' : 'none';
-  $('#ppLabel').style.display = key ? 'flex' : 'none';
-  $('#keyTools').style.display = key ? 'flex' : 'none';
+/* 认证方式三态（密码 / 私钥 / Agent）：显隐统一由 agent-chip.js 的 applyAuthVisibility 负责。
+ * v5.4/§1.2③：选到 Agent 时先过一次风险确认——未确认/用户取消则由 createAuthSwitch
+ * 把下拉框值与内部状态一起回滚（下拉框此刻已显示 agent，必须显式写回去）。 */
+initAgentChip(); // 注入 Agent 选项 + 填充风险确认文案（幂等）
+authSwitch();    // 立即建立切换器单例：把"回滚目标"锁定为初始 password。
+                 // （若延后到 change 事件里才首次创建，控件值已是 agent，回滚会错成 agent）
+$('#authtype').addEventListener('change', async (e) => {
+  const next = e.target.value;
+  const r = await authSwitch().request(next);
+  if (!r.ok) {
+    // 回滚：createAuthSwitch 已把 select.value 写回原值，这里只需提示（onDenied 已写状态栏）
+    e.target.value = authSwitch().value;
+  }
 });
 // v5.0.8:重置连接表单为未填写初始态(取消 / 手动新建连接时,清除上一条会话回填的内容)
 function resetConnectForm() {
@@ -844,8 +913,7 @@ function resetConnectForm() {
   form.host.value = '';
   form.port.value = 22;
   form.username.value = '';
-  form.authtype.value = 'password';
-  form.authtype.dispatchEvent(new Event('change')); // 切回密码输入区
+  setAuthMode(AUTH_PASSWORD); // v5.4/§1.2③：走程序化切换（同时复位显隐，且不触发风险确认）
   form.password.value = '';
   form.privateKey.value = '';
   form.passphrase.value = '';
@@ -874,6 +942,12 @@ $('#connectForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const opts = Object.fromEntries(f.entries());
+  // v5.4/§1.2③：认证态以切换器（agent-chip.js）为准——它是"确认/回滚"的唯一事实源，
+  // 回滚后它会与 select 同步；这里再兜一次，避免表单值与内部状态出现分叉。
+  const mode = authSwitch().value === AUTH_AGENT
+    ? AUTH_AGENT
+    : (authSwitch().value === AUTH_KEY ? AUTH_KEY : AUTH_PASSWORD);
+  opts.authtype = mode;
   // R-20261120-005 ③:收集网关折叠区配置(未启用时为 null,不进入 opts)
   const gwCfg = collectGatewayForm();
   if (gwCfg) opts.gateway = gwCfg;
@@ -883,7 +957,9 @@ $('#connectForm').addEventListener('submit', async (e) => {
   if (knockCfg.preConnectCommand) opts.preConnectCommand = knockCfg.preConnectCommand;
   $('#connMsg').textContent = '';
   // v5.2.0/F-R10-14:PuTTY .ppk 私钥直读导入——提交时 .ppk 路径先转换成 OpenSSH 私钥再连接
-  if (opts.authtype === 'key' && opts.privateKey && /\.ppk$/i.test(opts.privateKey.trim())) {
+  // v5.4/§1.2③：Agent 模式下 privateKey 只作为"降级凭据"，若它仍是 .ppk 也必须先转换，
+  // 否则降级时 Rust 读不了 .ppk（load_secret_key 只认 OpenSSH/PEM）。
+  if ((mode === AUTH_KEY || mode === AUTH_AGENT) && opts.privateKey && /\.ppk$/i.test(opts.privateKey.trim())) {
     try {
       const conv = await window.easyssh.ppkImport(opts.privateKey.trim());
       opts.privateKey = conv.privPath; // 后续连接/保存会话均使用转换后的 .pem
@@ -911,9 +987,9 @@ $('#connectForm').addEventListener('submit', async (e) => {
       port: Number(opts.port) || 22,
       username: opts.username,
       forwards: sessionForwards,
-      password: opts.authtype === 'password' ? opts.password : undefined,
-      privateKey: opts.authtype === 'key' ? opts.privateKey : undefined,
-      passphrase: opts.authtype === 'key' ? opts.passphrase : undefined,
+      // 认证凭据：密码 / 私钥 / Agent 三态统一由 agent-chip.js 映射
+      // Agent 时 useAgent=true，并保留表单里原有的密钥或口令作为降级凭据
+      ...connectAuthFields(mode, opts),
       gateway: gwCfg || undefined, // R-20261120-005 ③:网关配置透传后端(ssh_connect opts.gateway)
       knock: knockCfg.knock || undefined, // R-20261122-001:敲门配置透传后端(ssh_connect 前置门)
       preConnectCommand: knockCfg.preConnectCommand || undefined, // 连接前本地命令钩子
@@ -932,7 +1008,12 @@ $('#connectForm').addEventListener('submit', async (e) => {
     // R-20261122-001:敲门/前置命令失败分类提示(前置命令钩子/配置无效/敲门超时)
     hint = knockFailHint(first);
     if (/authentication methods failed/i.test(first)) {
-      if (opts.authtype === 'key') {
+      if (mode === AUTH_AGENT) {
+        // §1.2③：agent 是"增强路径"——失败会由 Rust 侧自动降级，这里给可自助修复的提示原文
+        hint = '\n提示:Agent 认证未成功(agent 未启动 / 无可用密钥 / 服务器拒绝该公钥)。' +
+          '请确认 Windows 服务已启动:管理员执行 sc config ssh-agent start=auto && sc start ssh-agent,' +
+          '再用 ssh-add 载入私钥;也可直接改回「私钥文件」或「密码」认证。';
+      } else if (mode === AUTH_KEY) {
         hint = '\n提示:私钥认证被服务器拒绝。请先用「密码」方式连上服务器,重新点一次「安装到当前已连服务器」' +
           '(新版本会自动修正家目录权限与 SELinux 上下文,并回读校验公钥是否写入成功),再改回「私钥文件」登录;' +
           '若安装时提示 PubkeyAuthentication no,需在服务器 /etc/ssh/sshd_config 里开启公钥认证并重启 sshd。';
@@ -961,16 +1042,15 @@ $('#connectForm').addEventListener('submit', async (e) => {
     // v2.9.0:优先定位点进来的那条会话(克隆副本与原会话同 key,避免改错条目)
     let existing = (pendingSess && key(pendingSess) === nk) ? sessions.indexOf(pendingSess) : -1;
     if (existing < 0) existing = sessions.findIndex((s) => key(s) === nk);
-    const rec = { host: opts.host, port: opts.port, username: opts.username, authtype: opts.authtype };
+    const rec = { host: opts.host, port: opts.port, username: opts.username };
     // v2.9.0:重新保存会话时保留用户已有的显示名称/分组/备注/标签颜色(旧配置没有这些字段也不受影响)
     const prevSess = existing >= 0 ? sessions[existing] : null;
     if (prevSess) for (const f of ['name', 'group', 'note', 'color']) if (typeof prevSess[f] !== 'undefined' && prevSess[f] !== '') rec[f] = prevSess[f];
-    if (opts.authtype === 'password') {
-      rec.password = opts.password;
-    } else {
-      rec.privateKey = opts.privateKey;
-      rec.passphrase = opts.passphrase || '';
-    }
+    // v5.4/§1.2③：认证字段按三态落盘——
+    //  Agent ⇒ use_agent:true，password/privateKey/passphrase 置空但保留键（切回原方式时由表单原值重新写回）
+    //  密钥  ⇒ use_agent:false + privateKey/passphrase
+    //  密码  ⇒ use_agent:false + password
+    Object.assign(rec, authRecordFields(mode, opts));
     if (existing >= 0) sessions[existing] = rec; else sessions.push(rec);
     rec.forwards = sessionForwards; // 端口转发配置随会话持久化
     if (gwCfg) rec.gateway = gwCfg; // R-20261120-005 ③:网关配置随会话持久化(token/密码等凭据导出时剔除)
@@ -988,9 +1068,8 @@ $('#connectForm').addEventListener('submit', async (e) => {
     host: opts.host, port: Number(opts.port) || 22, username: opts.username,
     authtype: opts.authtype, // 必须随 opts 保存:断线按回车重连时主进程要靠它选认证分支,否则密钥连接会被当成密码重连
     forwards: sessionForwards, // 重连时主进程随 ready 自动重启这些转发
-    password: opts.authtype === 'password' ? opts.password : undefined,
-    privateKey: opts.authtype === 'key' ? opts.privateKey : undefined,
-    passphrase: opts.authtype === 'key' ? opts.passphrase : undefined,
+    // v5.4/§1.2③：Agent 会话重连时同样要带 useAgent=true（否则重连会退化成纯密钥/密码）
+    ...connectAuthFields(mode, opts),
     knock: knockCfg.knock || undefined, // R-20261122-001:重连时不重复敲门(后端内存标记),配置需随 opts 保存
     preConnectCommand: knockCfg.preConnectCommand || undefined,
   }, disconnected: false };

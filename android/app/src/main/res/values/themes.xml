@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compose 全接管 UI；宿主主题仅提供 NoActionBar + 深色底，避免冷启动白闪（§6.3 终端深底） -->
+<resources>
+    <style name="Theme.EasySSH" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A0F14</item>
+        <item name="android:statusBarColor">#0A0F14</item>
+        <item name="android:navigationBarColor">#0A0F14</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
