@@ -156,6 +156,43 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+# ---- 1.6 发布件脱敏门禁（R-20261214：便携版/更新包曾各带 1704 处构建路径泄露） ----
+#   对 incoming 下**整批** exe 逐个：先 -Check 出 LEAK-BEFORE，非 0 即原地脱敏，再复扫必须为 0。
+#   脱敏改变 sha ⇒ 之后生成的 SHA256SUMS / Release 附件必须用脱敏后哈希。
+#   任一文件脱敏失败 → 中止发布（不得把带构建路径的件发出去）。
+$scrub = Join-Path $PSScriptRoot 'desensitize-exe.ps1'
+if (-not (Test-Path $scrub)) {
+    Write-Host '✗ 缺少 scripts\desensitize-exe.ps1 —— 发布中止（无法保证产物脱敏）' -ForegroundColor Red
+    exit 1
+}
+$exes = @(Get-ChildItem -Path $incoming -Filter '*.exe' -Recurse -File -ErrorAction SilentlyContinue)
+if ($exes.Count -eq 0) {
+    Write-Host '✗ incoming 下没有任何 exe —— 产物缺失，发布中止' -ForegroundColor Red
+    exit 1
+}
+Write-Host ("==> 发布件脱敏门禁：{0} 个 exe" -f $exes.Count)
+foreach ($e in $exes) {
+    $before = (& powershell -NoProfile -ExecutionPolicy Bypass -File $scrub -ExePath $e.FullName 2>&1 | Out-String)
+    $rcCheck = $LASTEXITCODE
+    if ($before -match 'LEAK-BEFORE=(\d+)') { $leak = [int]$Matches[1] } else { $leak = -1 }
+    if ($leak -lt 0) {
+        Write-Host ("✗ 脱敏脚本未给出 LEAK-BEFORE：{0}" -f $e.Name) -ForegroundColor Red
+        exit 1
+    }
+    if ($leak -eq 0) {
+        Write-Host ("     {0}: LEAK-BEFORE=0（已干净）" -f $e.Name)
+        continue
+    }
+    $after = (& powershell -NoProfile -ExecutionPolicy Bypass -File $scrub -ExePath $e.FullName 2>&1 | Out-String)
+    $rcScrub = $LASTEXITCODE
+    if ($rcScrub -ne 0 -or $after -notmatch 'SCRUB-RESULT=PASS') {
+        Write-Host ("✗ 脱敏失败：{0}`n{1}" -f $e.Name, $after) -ForegroundColor Red
+        exit 1
+    }
+    $newSha = if ($after -match 'SHA256=([0-9A-Fa-f]{64})') { $Matches[1] } else { '' }
+    Write-Host ("     {0}: LEAK {1} → 0   SHA256={2}" -f $e.Name, $leak, $newSha)
+}
+
 # ---- 2. 上传到发布机 incoming ----
 $remoteIncoming = "/opt/dsh/workspace/incoming/v$Version"
 ssh -i $key -p $Port -o BatchMode=yes $Server ("rm -rf " + $remoteIncoming + " && mkdir -p " + $remoteIncoming + "/en")
