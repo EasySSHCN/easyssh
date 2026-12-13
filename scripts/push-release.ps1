@@ -193,6 +193,34 @@ foreach ($e in $exes) {
     Write-Host ("     {0}: LEAK {1} → 0   SHA256={2}" -f $e.Name, $leak, $newSha)
 }
 
+# ---- 1.7 顺序断言：脱敏必须在生成 SHA256SUMS 之前（脱敏改字节 ⇒ sha 必变） ----
+#   本脚本不生成 SHA256SUMS（生成器是 scripts\gen-sums.ps1，唯一生成点），因此这里做两件事：
+#   ① 若 incoming 下已存在 SHA256SUMS*（说明上游先生成了清单），则用当前（已脱敏）字节重算并比对；
+#      不一致即中止 —— 这正是"顺序反了"的现场（清单记录的是脱敏前 sha）。
+#   ② 打印提示：发布链必须在 1.6 之后才调用 gen-sums.ps1。
+$sumsFiles = @(Get-ChildItem -Path $incoming -Filter 'SHA256SUMS*' -File -Recurse -ErrorAction SilentlyContinue)
+foreach ($sf in $sumsFiles) {
+    $lines = Get-Content -LiteralPath $sf.FullName -ErrorAction SilentlyContinue
+    $bad = @()
+    foreach ($ln in $lines) {
+        if ($ln -match '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$') {
+            $want = $Matches[1].ToLower(); $rel = $Matches[2]
+            $path = if ([System.IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $incoming $rel }
+            if (Test-Path -LiteralPath $path) {
+                $have = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
+                if ($have -ne $want) { $bad += "$rel 清单=$($want.Substring(0,16))… 实际=$($have.Substring(0,16))…" }
+            }
+        }
+    }
+    if ($bad.Count -gt 0) {
+        Write-Host ("✗ SHA256SUMS 与已脱敏产物不一致（顺序反了？脱敏必须在 gen-sums 之前）：{0}" -f $sf.Name) -ForegroundColor Red
+        $bad | ForEach-Object { Write-Host ("     " + $_) -ForegroundColor Red }
+        exit 1
+    }
+    Write-Host ("     {0}: 清单与当前字节一致（{1} 行）" -f $sf.Name, $lines.Count)
+}
+Write-Host '    提示：发布链顺序 = 构建 → 脱敏门禁(1.6) → gen-sums.ps1 → 上传(2)'
+
 # ---- 2. 上传到发布机 incoming ----
 $remoteIncoming = "/opt/dsh/workspace/incoming/v$Version"
 ssh -i $key -p $Port -o BatchMode=yes $Server ("rm -rf " + $remoteIncoming + " && mkdir -p " + $remoteIncoming + "/en")
