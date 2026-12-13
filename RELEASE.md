@@ -229,5 +229,11 @@ powershell -ExecutionPolicy Bypass -File scripts\push-release.ps1 -Version <版�
   2) **2026-12-13 20:3x 按 LB 授权重建 Gitee 仓库**：**历史清零**（单 commit `0329816d3e3bb14ca98ce935c05163982255fceb`，其树 `c40a94a0...` 与发布提交 `68f7103^{tree}` 同值 ⇒ 文件逐字节未变）；**旧 47 个 Release 已随重建移除**，现仅保留 `v5.3.10`（assets=6，四附件 sha256 与 `dist/SHA256SUMS.txt` 全 MATCH）；远端只余 `refs/heads/main` 与 `refs/tags/v5.3.10` 两个 ref。
   3) 重建前的旧库快照（含 `v5.0.11`/`v5.0.12` 等已下架安装包）唯一副本：`B:\EasySSH-archive\release-backup\EasySSH-gitee-mirror-20261213.git`、`EasySSH-gitee-releases-before-delete-*.json`、`EasySSH-gitee-assets-20261213\` —— **该目录禁止删除**。
 - **禁止 push 本地分支 `main-legacy`**（= 重建前的旧历史 `68f7103`，仅作回滚参考）。
+- **GitHub 侧（2026-12-13 21:0x，LB 指示由项目方处理）**：原仓 `EasySSHCN/easyssh`（public）HEAD `1f5d98ee` 仍托管 `site-server/site/api/feedback/keys.php`、`scripts/.secrets/baidu-push-token.dpapi` 等敏感件。处置过程与结论：
+  1) 只删 ref 不够：删 3 分支 + 90 tag 后，旧提交仍可按 SHA 匿名取到泄漏件（`raw/<旧SHA>/keys.php` → 200）⇒ GitHub 对不可达对象保留读权限；
+  2) 强推曾被 `pre-receive hook declined` 拒绝——因树内含 **330MB** `docs/it-v535/logcat-live.txt`、**100MB** `tools/ftproot/big100.bin`（超 GitHub 100MB/文件限制）；
+  3) 最终按「删库重建」执行（删除前快照：public / stars 2 / forks 0 / issues 0），重建为 public，推干净单 commit `7624a127513da2f775c02beb47fdb8934fc6c336`（树已剔除 >20MB 文件、日志/截图、`release-backup`、`.secrets`、产物目录）+ `tag v5.3.10` + `Release 480429306`（四附件匿名 200，大小与 `dist/SHA256SUMS.txt` 一致）；
+  4) **回读判据**：`HEAD=main=tag=v5.3.10=7624a12`；`keys.php`/`dpapi`/`dev-ssh-host-key` 在 main 与旧 SHA 均 **404**（旧 SHA 曾有 200，是 `max-age=300` 的 CDN 缓存，21:11:54 过期后转 404）。
+  5) **代价（如实记录）**：删除前未取 GitHub mirror，GitHub 独有 tag 无快照；可替代快照为 `B:\EasySSH-archive\release-backup\git-mirror-20261213-204118.git`（91 tags / 3 branches）。
 
 > **注**：本条只覆盖“对外渠道数量”。**若后续 LB 改变裁定恢复 GitHub**，需同步更新本节并补做“推送 + 删泄漏 tag + 回读 404”三步；在此之前，任何会话不得把“GitHub 未推”当作发布缺口或阻塞项。
