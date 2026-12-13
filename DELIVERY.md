@@ -387,3 +387,18 @@
 - `v5.3.10.zip` 内 8 处 `.cargo` 命中是**源码树里的目录名**（`crates/easyssh-ohos/.cargo/config.toml` 等），**不是构建路径泄露**；
 - 包内二进制仅 `harmony/test-ppk/puttygen.exe`（1,011,856B，PuTTY 官方夹具），六类双编码扫描全 0；
 - **两个方向都要判**：`0 命中 ≠ 不存在`（搜法/范围）与 `命中 ≠ 泄露`（语义），只判一个方向必误判。
+
+
+### installer 取证状态与表述更正（2026-12-14 06:4x）
+
+- 旧 installer `ab280bf2…`（3,502,307B）：**载荷 = 脱敏前 exe**
+  证明方式为**构建级复现**（不依赖解包）：用 `f27f7d96…` 按同一 `nsis\bootstrap-v4.nsi` + `tools\NSIS\nsis-3.10\Bin\makensis.exe`
+  + 同一 `WebView2Loader.dll` 重打 → 得到 **3,502,307B / `ab280bf2…`，逐字节相同**。
+- 新 installer `aad12390…`（3,501,599B）：载荷 = `8b66400a…`（同一脚本重打）。
+  **仍记 `UNVERIFIED(载荷未解包)`** —— 外层双编码扫描 0 不能证明内装干净；
+  升级为 `PASS` 的唯一路径：在 **CH-D（Win Server 2016）真装一次**，扫已安装的 `EasySSH.exe`。
+- **表述更正（重要）**：此前写"NSIS LZMA 载荷无法解包"不准确。实测用到的 `7zr.exe`（精简版，只支持 7z）与
+  `7za.exe`（格式表含 NSIS 但常见二次分发被裁剪）报 `Cannot open the file as archive`，
+  **不能推出"该 installer 不可解包"**；正确表述是
+  **`UNVERIFIED(本机 7zr/7za 未含可用 NSIS 解码器；未做完整 7-Zip 复核)`**。
+  下一个人若要复核，应使用**完整 7-Zip（7z.exe + 7z.dll）**，而不是 7zr/7za。

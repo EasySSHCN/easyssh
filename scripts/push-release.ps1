@@ -193,6 +193,25 @@ foreach ($e in $exes) {
     Write-Host ("     {0}: LEAK {1} → 0   SHA256={2}" -f $e.Name, $leak, $newSha)
 }
 
+# ---- 1.65 双维度复扫（R-20261214b：脱敏曾只覆盖 ASCII，UTF-16LE 残留 4 处且已上线） ----
+#   脱敏/上传前**必须**对整批 exe 再跑一次 -Check，并要求 LEAK-ASCII=0 **且** LEAK-UTF16=0；
+#   任一维度非 0 → 中止发布。只扫 ASCII 不算验过（审核口径）。
+foreach ($e in $exes) {
+    $chk = (& powershell -NoProfile -ExecutionPolicy Bypass -File $scrub -ExePath $e.FullName -Check 2>&1 | Out-String)
+    $rcChk = $LASTEXITCODE
+    $a = if ($chk -match 'LEAK-ASCII=(\d+)') { [int]$Matches[1] } else { -1 }
+    $u = if ($chk -match 'LEAK-UTF16=(\d+)') { [int]$Matches[1] } else { -1 }
+    if ($a -lt 0 -or $u -lt 0) {
+        Write-Host ("✗ 双维度复扫拿不到计数：{0}`n{1}" -f $e.Name, $chk) -ForegroundColor Red
+        exit 1
+    }
+    if ($rcChk -ne 0 -or $a -ne 0 -or $u -ne 0) {
+        Write-Host ("✗ 双维度复扫未清零：{0} ASCII={1} UTF16={2}" -f $e.Name, $a, $u) -ForegroundColor Red
+        exit 1
+    }
+    Write-Host ("     {0}: 双维度复扫 CLEAN（ASCII=0 UTF16=0）" -f $e.Name)
+}
+
 # ---- 1.7 顺序断言：脱敏必须在生成 SHA256SUMS 之前（脱敏改字节 ⇒ sha 必变） ----
 #   本脚本不生成 SHA256SUMS（生成器是 scripts\gen-sums.ps1，唯一生成点），因此这里做两件事：
 #   ① 若 incoming 下已存在 SHA256SUMS*（说明上游先生成了清单），则用当前（已脱敏）字节重算并比对；
