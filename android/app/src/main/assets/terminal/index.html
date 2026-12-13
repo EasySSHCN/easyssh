@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>EasySSH</title>
+<link rel="stylesheet" href="./xterm.css">
+<style>
+  /* 移植自 harmony/entry rawfile/terminal/index.html（H2 已验证链路），桥层换 Android WebView：
+     - 上行：xterm onData → base64 → window.EasySSHAndroid.onData(b64)（@JavascriptInterface）→ SshBridge.write
+     - 下行：Kotlin 16ms 合帧 → evaluateJavascript window.__push('b64,b64,…') → xterm.write(Uint8Array)
+     - 状态：Kotlin 解析 s:open/s:exit/s:error/s:closed → window.__state(state, msg) */
+  html, body { margin: 0; padding: 0; height: 100%; background: #0a0f14; overflow: hidden; }
+  #bar {
+    height: 26px; line-height: 26px; padding: 0 10px;
+    background: #0d151d; border-bottom: 1px solid #1b2833;
+    font: 12px/26px system-ui, sans-serif;
+    color: #8aa0b4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; gap: 8px; align-items: center;
+  }
+  @media (orientation: landscape) {
+    #bar { height: 22px; line-height: 22px; font: 11px/22px system-ui, sans-serif; }
+    #term-wrap { top: 22px; padding: 3px; }
+  }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #5f7382; flex: none; }
+  #dot.conn { background: #fbbf24; animation: blink 1s infinite; }
+  #dot.ok   { background: #34d399; }
+  #dot.err  { background: #f87171; }
+  #dot.off  { background: #f87171; }
+  @keyframes blink { 50% { opacity: .35; } }
+  #rt { color: #5f7382; margin-left: auto; flex: none; }
+  #stext { overflow: hidden; text-overflow: ellipsis; }
+  #term-wrap { position: absolute; top: 26px; left: 0; right: 0; bottom: 0; padding: 4px; }
+  .xterm .xterm-viewport { background-color: #0a0f14 !important; }
+</style>
+</head>
+<body>
+<div id="bar"><span id="dot"></span><span id="stext"></span><span id="rt"></span></div>
+<div id="term-wrap"></div>
+<script src="./xterm.js"></script>
+<script src="./addon-fit.js"></script>
+<script src="./addon-search.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ---- Web 层 i18n 兜底词典（zh/en/ko；与 harmony 版同构，语言来源 URL ?lang=） ---- */
+  var WEB_DICT = {
+    en: {
+      title: 'EasySSH Terminal',
+      ready: 'Initializing…',
+      w1: 'EasySSH Android terminal · direct SSH / gateway tunnel mode',
+      w2: 'Type to connect: keyboard input goes through the native SSH bridge.',
+      connecting: 'Connecting…',
+      open: 'Connected · waiting for remote output',
+      openLine: '[connected]',
+      err: 'Error: ', errTag: '[error]',
+      closed: 'Disconnected', closedLine: '── disconnected ({0}) ──',
+      unknown: 'unknown reason',
+      closedManual: 'Disconnected manually', closedManualLine: '── disconnected (manual) ──',
+      exitLine: '── remote exited with code {0} ──',
+      bridgeMissing: 'Native bridge not registered (EasySSH unavailable)'
+    },
+    zh: {
+      title: 'EasySSH 终端',
+      ready: '初始化…',
+      w1: 'EasySSH 安卓终端 · 直连 SSH / 网关隧道模式',
+      w2: '连接后键盘输入经原生 SSH 桥上行。',
+      connecting: '连接中…',
+      open: '已连接 · 等待远端输出',
+      openLine: '[已连接]',
+      err: '错误: ', errTag: '[错误]',
+      closed: '已断开', closedLine: '── 已断开 ({0}) ──',
+      unknown: '未知原因',
+      closedManual: '已手动断开', closedManualLine: '── 已断开 (手动) ──',
+      exitLine: '── 远端退出，状态码 {0} ──',
+      bridgeMissing: '原生桥未注册（EasySSH 不可用）'
+    },
+    ko: {
+      title: 'EasySSH 터미널',
+      ready: '초기화 중…',
+      w1: 'EasySSH 안드로이드 터미널 · 직접 SSH / 게이트웨이 터널 모드',
+      w2: '연결 후 키 입력은 네이티브 SSH 브리지로 전달됩니다.',
+      connecting: '연결 중…',
+      open: '연결됨 · 원격 출력 대기 중',
+      openLine: '[연결됨]',
+      err: '오류: ', errTag: '[오류]',
+      closed: '연결 끊김', closedLine: '── 연결 끊김 ({0}) ──',
+      unknown: '알 수 없는 이유',
+      closedManual: '수동으로 연결 끊김', closedManualLine: '── 연결 끊김 (수동) ──',
+      exitLine: '── 원격 종료, 코드 {0} ──',
+      bridgeMissing: '네이티브 브리지 미등록 (EasySSH 사용 불가)'
+    }
+  };
+
+  var lang = 'en';
+  try {
+    var q = location.search.match(/[?&]lang=(zh|en|ko)/);
+    if (q) { lang = q[1]; }
+  } catch (e) { lang = 'en'; }
+  var T = WEB_DICT[lang] || WEB_DICT.en;
+  function L(key, args) {
+    var s = T[key];
+    if (s === undefined) { s = WEB_DICT.en[key] || key; }
+    if (args) {
+      for (var i = 0; i < args.length; i++) { s = s.split('{' + i + '}').join(args[i]); }
+    }
+    return s;
+  }
+  document.documentElement.lang = lang;
+  document.title = L('title');
+
+  var term = new Terminal({
+    fontFamily: '"Cascadia Mono", "Droid Sans Mono", "Noto Sans Mono", Consolas, monospace',
+    fontSize: 14,
+    lineHeight: 1.2,
+    cursorBlink: true,
+    cursorStyle: 'block',
+    scrollback: 3000,
+    theme: {
+      background: '#0a0f14',
+      foreground: '#d8e1e8',
+      cursor: '#34d399',
+      selectionBackground: '#1d3a2f',
+      black: '#101922', red: '#f87171', green: '#34d399', yellow: '#fbbf24',
+      blue: '#60a5fa', magenta: '#c084fc', cyan: '#22d3ee', white: '#d8e1e8'
+    }
+  });
+  term.open(document.getElementById('term-wrap'));
+  document.getElementById('stext').textContent = L('ready');
+  term.write('\x1b[90m' + L('w1') + '\x1b[0m\r\n');
+  term.write('\x1b[90m' + L('w2') + '\x1b[0m\r\n\r\n');
+
+  var dotEl = document.getElementById('dot');
+  var stEl = document.getElementById('stext');
+  var rtEl = document.getElementById('rt');
+  var openFlag = false;
+
+  function setState(cls, text) {
+    dotEl.className = cls;
+    stEl.textContent = text;
+    stEl.title = text;
+    if (cls !== 'off') { rtEl.textContent = ''; }
+  }
+
+  /* ---- Kotlin → Web 下行入口（evaluateJavascript 调用，16ms 合帧批以逗号分隔） ---- */
+  var pushTotal = 0;
+  window.__push = function (merged) {
+    var parts = merged.split(',');
+    for (var i = 0; i < parts.length; i++) {
+      var b64 = parts[i];
+      if (!b64) { continue; }
+      var bin = atob(b64);
+      pushTotal += bin.length;
+      try { console.log('__push bytes=' + bin.length + ' total=' + pushTotal); } catch (e) {}
+      var arr = new Uint8Array(bin.length);
+      for (var j = 0; j < bin.length; j++) { arr[j] = bin.charCodeAt(j); }
+      term.write(arr);
+    }
+  };
+
+  window.__text = function (t) { term.write(t); };
+
+  /* ---- Kotlin → Web 下行入口 v2（UTF-8 文本批，桌面版同语义；Uint8Array 通道在此
+   *      WebView 构建上 term.write(Uint8Array) 静默不落 buffer，实测弃用） ---- */
+  window.__pushText = function (t) {
+    try { console.log('__pushText chars=' + t.length + ' total=' + (pushTotal += t.length)); } catch (e) {}
+    term.write(t);
+  };
+
+  /* 取证：dump xterm 行缓冲（延迟 300ms 等异步 write 队列消费；全量行 + 光标/视口） */
+  window.__dumpBuf = function (tag) {
+    setTimeout(function () {
+      try {
+        var b = term.buffer.active;
+        var lines = [];
+        for (var i = 0; i < b.length; i++) {
+          var s = b.getLine(i).translateToString(true);
+          if (s.length) lines.push(i + ':' + JSON.stringify(s));
+        }
+        console.log('__dumpBuf[' + tag + '] term=' + term.cols + 'x' + term.rows + ' len=' + b.length + ' cursorY=' + b.cursorY +
+          ' ydisp=' + b.ydisp + ' ybase=' + b.ybase + ' lines=' + lines.join(' | '));
+      } catch (e) { console.log('__dumpBuf err ' + e); }
+    }, 300);
+  };
+
+  /* 状态机：connecting/open/error/closed/closed-manual/exit（与 SshBridge 的状态映射对齐） */
+  window.__state = function (state, msg) {
+    if (state === 'connecting') {
+      openFlag = false;
+      setState('conn', L('connecting'));
+      term.reset();
+      term.write('\x1b[90m' + L('connecting') + '\x1b[0m\r\n');
+    } else if (state === 'open') {
+      openFlag = true;
+      setState('ok', L('open'));
+      term.reset();
+      term.write('\x1b[32m' + L('openLine') + '\x1b[0m\r\n');
+    } else if (state === 'error') {
+      openFlag = false;
+      setState('err', L('err') + msg);
+      term.reset();
+      term.write('\x1b[31m' + L('errTag') + ' ' + msg + '\x1b[0m\r\n');
+    } else if (state === 'exit') {
+      rtEl.textContent = 'exit=' + msg;
+      term.write('\x1b[33m' + L('exitLine', [msg]) + '\x1b[0m\r\n');
+    } else if (state === 'closed') {
+      openFlag = false;
+      setState('off', L('closed') + (msg ? ': ' + msg : ''));
+      term.reset();
+      term.write('\x1b[33m' + L('closedLine', [msg || L('unknown')]) + '\x1b[0m\r\n');
+    } else if (state === 'closed-manual') {
+      openFlag = false;
+      setState('off', L('closedManual'));
+      term.reset();
+      term.write('\x1b[33m' + L('closedManualLine') + '\x1b[0m\r\n');
+    }
+  };
+
+  window.__clear = function () { term.clear(); term.reset(); };
+  window.__reset = function () { term.reset(); };
+
+  window.__fontSize = function (px) {
+    try { term.option('fontSize', px); fit(); } catch (e) { }
+  };
+
+  /* 查找条（xterm search addon）：query 空串 = 清除高亮 */
+  var searchAddon = null;
+  try {
+    if (window.SearchAddon && window.SearchAddon.SearchAddon) {
+      searchAddon = new window.SearchAddon.SearchAddon();
+      term.loadAddon(searchAddon);
+    }
+  } catch (e) { searchAddon = null; }
+  window.__search = function (query, next) {
+    if (!searchAddon) { return; }
+    try {
+      if (!query) { searchAddon.clearDecorations(); return; }
+      if (next) { searchAddon.findNext(query); } else { searchAddon.findPrevious(query); }
+    } catch (e) { }
+  };
+
+  /* ---- 上行：键盘 → UTF-8 → base64 → Kotlin（@JavascriptInterface onData） ---- */
+  term.onData(function (d) {
+    if (!openFlag) { return; }
+    if (!window.EasySSHAndroid || !window.EasySSHAndroid.onData) { return; }
+    var bytes = new TextEncoder().encode(d);
+    var binStr = '';
+    for (var i = 0; i < bytes.length; i++) { binStr += String.fromCharCode(bytes[i]); }
+    window.EasySSHAndroid.onData(btoa(binStr));
+  });
+
+  /* ---- 尺寸自适应：addon-fit 优先，失败回退 canvas 测列；resize 后上报 cols/rows ---- */
+  var measure = document.createElement('canvas').getContext('2d');
+  measure.font = '14px monospace';
+  var chW = measure.measureText('W').width || 9;
+  var chH = Math.round(14 * 1.2);
+
+  var fitAddon = null;
+  try {
+    if (window.FitAddon && window.FitAddon.FitAddon) {
+      fitAddon = new window.FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+    }
+  } catch (e) { fitAddon = null; }
+
+  function reportSize() {
+    if (!window.EasySSHAndroid || !window.EasySSHAndroid.onResize) { return; }
+    try { window.EasySSHAndroid.onResize(term.cols, term.rows); } catch (e) { }
+  }
+
+  function manualFit(wrap) {
+    var cols = Math.floor((wrap.clientWidth - 8) / chW);
+    var rows = Math.floor((wrap.clientHeight - 8) / chH);
+    try { console.log('manualFit cols=' + cols + ' rows=' + rows + ' wrap=' + wrap.clientWidth + 'x' + wrap.clientHeight); } catch (e) {}
+    if (cols >= 20 && rows >= 6) {
+      try { term.resize(cols, rows); } catch (e) { }
+    }
+  }
+
+  function fit() {
+    var wrap = document.getElementById('term-wrap');
+    if (!wrap) { return; }
+    if (fitAddon && fitAddon.proposeDimensions) {
+      try { fitAddon.fit(); } catch (e) { manualFit(wrap); }
+    } else {
+      manualFit(wrap);
+    }
+    // 保底：fitAddon 依赖 wrap 的 computed 高度；页面初始布局期 wrap 高度未定
+    // （absolute bottom:0 依赖 initial containing block）会算出 rows=1。
+    // 退化用 window.innerWidth/innerHeight（viewport meta 就位后即 WebView 布局尺寸）。
+    if (term.rows < 10) {
+      var cols2 = Math.floor((window.innerWidth - 8) / chW);
+      var rows2 = Math.floor((window.innerHeight - 26 - 8) / chH);
+      try { console.log('fit fallback cols=' + cols2 + ' rows=' + rows2 + ' inner=' + window.innerWidth + 'x' + window.innerHeight); } catch (e) {}
+      if (cols2 >= 20 && rows2 >= 6) {
+        try { term.resize(cols2, rows2); } catch (e) { }
+      }
+    }
+    try { console.log('fit done cols=' + term.cols + ' rows=' + term.rows); } catch (e) {}
+    try { term.scrollToBottom(); } catch (e) { }
+    reportSize();
+  }
+  window.addEventListener('resize', fit);
+  if (typeof ResizeObserver !== 'undefined') {
+    try {
+      new ResizeObserver(function () { fit(); }).observe(document.getElementById('term-wrap'));
+    } catch (e) { }
+  }
+
+  /* ---- 启动：onReady 通知 Kotlin 注入完成（Kotlin 决定是否立即建连） ---- */
+  fit();
+  window.__refit = fit; // Kotlin onPageFinished 后再 fit 一次（WebView 尺寸就绪时机）
+  term.focus();
+  function notifyReady() {
+    if (window.EasySSHAndroid && window.EasySSHAndroid.onReady) {
+      try { window.EasySSHAndroid.onReady(); } catch (e) { setState('err', L('bridgeMissing')); }
+    } else {
+      setTimeout(function () {
+        if (!(window.EasySSHAndroid && window.EasySSHAndroid.onReady)) {
+          setState('err', L('bridgeMissing'));
+        }
+      }, 800);
+    }
+  }
+  window.addEventListener('load', function () { fit(); notifyReady(); });
+  if (document.readyState === 'complete') { fit(); notifyReady(); }
+})();
+</script>
+</body>
+</html>

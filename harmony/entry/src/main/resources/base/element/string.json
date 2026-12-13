@@ -1,0 +1,21 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "EasySSH main module (HarmonyOS shell, H1 stage 1)"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "EasySSH entry ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "EasySSH"
+    }
+  ,
+    {
+      "name": "reason_bg_running",
+      "value": "传输进行中需要保持后台运行以完成大文件续传"
+    }
+  ]
+}

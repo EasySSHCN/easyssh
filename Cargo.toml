@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/easyssh-core", "src-tauri", "EasySSH-agent"]
+resolver = "2"
+
+# 发布体积优化：剥离符号（so 单 ABI 从 ~140MB 降到数十 MB 量级）
+[profile.release]
+strip = "symbols"
+debug = false
+panic = "abort"

@@ -1,0 +1,10 @@
+# EasySSH Android 构建产物
+.gradle/
+build/
+local.properties
+app/src/main/jniLibs/**/*.so
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab

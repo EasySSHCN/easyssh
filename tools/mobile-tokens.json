@@ -1,0 +1,97 @@
+{
+  "$schema": "tools/mobile-tokens.json",
+  "_doc": [
+    "手机端设计令牌规范值（docs/mobile-ui-design.md §5.2 / §5.3 的机器可读抽取）。",
+    "由 tools/gen-mobile-tokens.mjs --write 生成；色值统一 8 位 ARGB（#AARRGGBB），尺寸 vp/dp，动效 ms。",
+    "这是单一事实源种子：两端 Theme 应由这里生成，禁止手抄（§5.2「落地方式」）。",
+    "改动流程：先改 docs/mobile-ui-design.md → 重跑 --write → 两端 diff 合并 → --check 必须 PASS。"
+  ],
+  "colors": {
+    "accent": {
+      "dark": "#FF10B981",
+      "light": "#FF059669"
+    },
+    "accent-strong": {
+      "dark": "#FF059669",
+      "light": "#FF059669"
+    },
+    "accent-text": {
+      "dark": "#FF34D399",
+      "light": "#FF047857"
+    },
+    "bg-elevated": {
+      "dark": "#FF1E293B",
+      "light": "#FFFFFFFF"
+    },
+    "bg-primary": {
+      "dark": "#FF0B1120",
+      "light": "#FFF8FAFC"
+    },
+    "bg-secondary": {
+      "dark": "#FF0F172A",
+      "light": "#FFF1F5F9"
+    },
+    "danger": {
+      "dark": "#FFF87171",
+      "light": "#FFDC2626"
+    },
+    "focus-ring": {
+      "dark": "#8C34D399",
+      "light": "#73059669"
+    },
+    "info": {
+      "dark": "#FF60A5FA",
+      "light": "#FF2563EB"
+    },
+    "success": {
+      "dark": "#FF34D399",
+      "light": "#FF059669"
+    },
+    "term-bg": {
+      "dark": "#FF0B1120",
+      "light": "#FF0F172A"
+    },
+    "text-muted": {
+      "dark": "#FF64748B",
+      "light": "#FF94A3B8"
+    },
+    "text-primary": {
+      "dark": "#FFE2E8F0",
+      "light": "#FF0F172A"
+    },
+    "text-secondary": {
+      "dark": "#FF94A3B8",
+      "light": "#FF475569"
+    },
+    "warning": {
+      "dark": "#FFFBBF24",
+      "light": "#FFB45309"
+    }
+  },
+  "sizes": {
+    "btn-primary-h": 48,
+    "btn-radius": 10,
+    "card-min-h": 64,
+    "card-radius": 12,
+    "pill-radius": 999,
+    "tab-h": 56,
+    "tag-bar-w": 3,
+    "target-min": 44
+  },
+  "durations": {
+    "dur-base": 200,
+    "dur-fast": 120,
+    "dur-slow": 320
+  },
+  "motion": {
+    "curve": "cubic-bezier(0.2,0,0,1)"
+  },
+  "tagColors": [
+    "#89B4FA",
+    "#A6E3A1",
+    "#F9E2AF",
+    "#F38BA8",
+    "#CBA6F7",
+    "#94E2D5"
+  ]
+}

@@ -1,0 +1,88 @@
+[package]
+name = "easyssh-android"
+version = "0.1.0"
+edition = "2021"
+description = "EasySSH Android UniFFI native bridge (russh over JNI/UniFFI → Kotlin)"
+
+# 独立 crate：不加入 EasySSH workspace，避免影响桌面 (src-tauri) 发布构建。
+# 空 [workspace] 表 = 声明独立于上级 EasySSH workspace（与 easyssh-ohos 同模式）。
+[workspace]
+
+[lib]
+name = "easyssh_android"
+# cdylib = libeasyssh_android.so（Android jniLibs）；host 平台编译产物（Windows .dll）
+# 供 uniffi-bindgen generate --library 提取元数据生成 Kotlin。
+crate-type = ["cdylib"]
+
+# E5 build.rs：vendor-libfko（fwknop 2.6.10 SPA）静态编译进 so（源码只读引用
+# ../../src-tauri/vendor-libfko，不改动其他侧文件）。与 easyssh-ohos 同模式。
+[build-dependencies]
+cc = "1"
+
+[dependencies]
+# UniFFI 绑定（0.28.3 与 Jmail 同版本，已验证 Android 通路）：
+# cli = uniffi-bindgen 工具；tokio = async 导出函数跑内置 tokio runtime → Kotlin suspend。
+uniffi = { version = "0.28.3", features = ["cli", "tokio"] }
+# 纯 Rust SSH 栈（桌面版/harmony 版同款）
+russh = "0.45"
+russh-keys = "0.45"
+# E4 SFTP：russh 0.45 配 russh-sftp 2.x（SftpSession::new(chan.into_stream())）
+russh-sftp = "2"
+# async 导出用 uniffi 内置 runtime 需要多线程调度器
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+async-trait = "0.1"
+# shell 下行回调 base64 编码（字节级无损 → xterm.write(Uint8Array)）
+base64 = "0.22"
+# EasySSH 核心（加密凭证，纯 Rust）
+easyssh-core = { path = "../easyssh-core" }
+# 手机端共享数据面（SFTP 传输循环 / 主密码 DEK 体系；与鸿蒙共用同一份实现）
+easyssh-mobile-core = { path = "../easyssh-mobile-core" }
+# W2 私钥/PPK：OpenSSH 私钥 + PuTTY PPK v2/v3 解析（桌面版 src-tauri/src/ppk.rs 同款逻辑）
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+# OTA（F-OTA）：清单 Ed25519 验签（客户端）+ 发布侧 ota-sign 签名工具共用。
+# 与 easyssh-core 同版本（ed25519-dalek 2.x），纯 Rust，三 ABI 交叉编译无额外系统依赖。
+ed25519-dalek = "2"
+# 2.3 网关隧道：HTTP 登录 + WSS 隧道 + 本地 TCP listener（纯 Rust rustls 栈，无 openssl）
+tokio-tungstenite = { version = "0.23", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+webpki-roots = "0.26"
+futures-util = "0.3"
+http = "1"
+serde_json = "1"
+# W2 加密 PPK（PuTTY v2/v3 aes256-cbc）：AES-256（纯 Rust）；Argon2 KDF（v3，纯 Rust）
+aes = "0.8"
+argon2 = "0.5"
+# E5 knock/keygen/webdav：serde derive（KnockCfg/WebDavCfg JSON 解析，camelCase+default）
+serde = { version = "1", features = ["derive"] }
+# E5 webdavPush/webdavPull：ureq 阻塞 HTTP(S) 客户端（rustls 纯 Rust 栈，与 tunnel.rs 同源；
+# 仅开 tls feature，禁 cookies/gzip/charset 缩小交叉编译面）
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+[features]
+# 发布侧离线签名工具（ota-sign）只在显式开启时构建：
+# 默认 build/ndk 交叉编译不会带上它，Android 三 ABI 产物面不膨胀。
+# 用法：cargo run --features cli-tools --bin ota-sign -- --keygen <私钥文件>
+cli-tools = []
+
+# UniFFI 绑定生成工具（产物提交 crates/easyssh-android/bindings/android/）：
+# cargo build && cargo run --bin uniffi-bindgen -- generate --library <host cdylib> --language kotlin --out-dir bindings/android
+[[bin]]
+name = "uniffi-bindgen"
+path = "bin/uniffi-bindgen.rs"
+
+# 安卓 OTA 清单签名工具（发布机专用；--features cli-tools 才构建）。
+# 与客户端共用 src/ota_canon.rs 的规范化消息，签名/验签逐字节一致。
+[[bin]]
+name = "ota-sign"
+path = "src/bin/ota-sign.rs"
+required-features = ["cli-tools"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

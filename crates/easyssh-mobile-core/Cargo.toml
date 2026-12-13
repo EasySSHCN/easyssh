@@ -1,0 +1,17 @@
+[package]
+name = "easyssh-mobile-core"
+version = "0.1.0"
+edition = "2021"
+description = "EasySSH 手机端共享数据面：SFTP 流式传输循环 + 主密码 DEK 体系（鸿蒙 NAPI 与安卓 UniFFI 共用，替代双端平行复制）"
+
+# 独立 crate：不加入 EasySSH 根 workspace（与 easyssh-ohos / easyssh-android 同模式）
+[workspace]
+
+[dependencies]
+# SFTP 数据面：与双端同版本 russh-sftp（2.x）
+russh-sftp = "2"
+tokio = { version = "1", features = ["rt", "io-util", "time", "sync", "macros", "net"] }
+# 主密码信封：与桌面同一 Argon2id wrap:v3 实现
+easyssh-core = { path = "../easyssh-core" }
+rand = "0.8"
+base64 = "0.22"

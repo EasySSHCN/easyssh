@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<!-- v5 M1 主题机制:data-theme="dark" 为默认主题(见 design-tokens.css 的 [data-theme=...] 两套变量)。
+     切换机制(M3 实现):document.documentElement.dataset.theme = 'light' | 'dark' 即可整体切换,
+     可配合 localStorage 持久化与设置页开关;终端区底色由独立的 --color-bg-terminal token 通道管理,
+     浅色主题下终端仍保持深色,不随 UI 主题翻转。 -->
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <!-- W-A1 移动端旋转自适应：viewport 补全（Android WebView 随窗口伸缩 + 刘海安全区） -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>EasySSH</title>
+  <link rel="stylesheet" href="assets/xterm.css" />
+  <!-- v5 M1:Design Tokens 必须先于 style.css 引入,style.css 通过 var(--color-*) 引用 -->
+  <link rel="stylesheet" href="design-tokens.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body style="background:var(--color-bg-primary);">
+  <!-- v5 M3:内联 SVG 图标库(symbol 复用,提取自 prototype.html;24 viewBox、1.5 线宽、currentColor) -->
+  <!-- v5 beta 修复:sprite 容器不可用 display:none(Chromium 下 <use> 引用不渲染),改零尺寸绝对定位 -->
+  <svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M13 2 6.6 13.2h4.9L9.4 22l7.9-11.2h-4.9L13 2z"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></symbol>
+    <symbol id="i-sftp" viewBox="0 0 24 24"><path d="M7 21h10M12 3v11M8 10l4 4 4-4"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h0a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h0a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v0a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-5 5v0a5 5 0 0 1-5-5V7zM12 16v5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM12 11v6M9 14h6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A8.5 8.5 0 1 1 11 3a7 7 0 0 0 10 10z"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="M5 7l4 5-4 5M12 12h7"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.5M10 10h.5M14 10h.5M18 10h.5M7 14h10"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h5a4 4 0 0 0 4-4c0-3.3-4-6-9-6z"/><circle cx="7.5" cy="11" r=".8"/><circle cx="10" cy="7.5" r=".8"/><circle cx="14.5" cy="7.5" r=".8"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M8 12l4 4 4-4"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16V8M8.5 11.5L12 8l3.5 3.5"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2 1-1.2 1.8M12 17v.5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16v4zM13 7l4 4"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12a10 10 0 0 1 14 0M8 15.5a6 6 0 0 1 8 0M12 19h.01"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2.4-2.9A8 8 0 1 1 21 12z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4"/><path d="M11 11L20 2M16 6l3 3M13 9l2 2"/></symbol>
+    <symbol id="i-transfer" viewBox="0 0 24 24"><path d="M8 4v12M5 13l3 3 3-3M16 20V8M13 11l3-3 3 3"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 24 24"><rect x="2" y="9" width="20" height="6" rx="1"/><path d="M6 9v3M10 9v2M14 9v3M18 9v2"/></symbol>
+  </svg>
+  <!-- v4.1.1 启动画面：蓝色闪电主题动画，前端就绪后淡出 -->
+  <!-- v4.1.2 通用输入/确认对话框（替代 WebView2 不支持的 prompt/confirm） -->
+  <div id="uiAskModal" class="modal mp-block hidden">
+    <div class="modal-box" style="max-width:420px;">
+      <div class="modal-head"><b id="uiAskTitle">提示</b><button class="close-x" id="uiAskCancelX"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="form-col">
+        <div id="uiAskMsg" style="font-size:13px;color:var(--color-text-primary);white-space:pre-line;"></div>
+        <div id="uiAskInputRow" style="display:none;">
+          <input id="uiAskInput" autocomplete="off" style="width:100%;" />
+        </div>
+        <div class="row">
+          <button class="primary" id="uiAskOk">确定</button>
+          <button id="uiAskCancel">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <!-- v5.2.0 F-R10-13 批量命令广播:开启确认模态(说明同步范围与危险命令风险;关闭 = 取消) -->
+  <div id="broadcastModal" class="modal hidden">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="modal-head"><b>开启广播输入</b><button class="close-x" id="broadcastX" data-close="broadcastModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="form-col">
+        <div id="broadcastMsg" style="font-size:13px;color:var(--color-text-primary);white-space:pre-line;"></div>
+        <div class="tips">开启后,你在任一终端的每一次按键(含回车执行)都会实时同步发送到其它已连接会话;危险命令(如 rm / reboot / shutdown)请格外谨慎。</div>
+        <div class="row"><button class="primary" id="broadcastOk">开启广播</button><button id="broadcastCancel">取消</button></div>
+      </div>
+    </div>
+  </div>
+  <div id="bootSplash">
+    <svg class="bolt bolt-svg" viewBox="0 0 24 24"><path fill="var(--color-brand-400)" stroke="none" d="M13 2 6.6 13.2h4.9L9.4 22l7.9-11.2h-4.9L13 2z"/></svg>
+    <div class="bootname">EasySSH</div>
+    <div class="bootbar"><div></div></div>
+    <div class="boottip">启动中…</div>
+  </div>
+  <script src="boot-splash.js"></script>
+  <!-- v3.0.0 主密码解锁模态(启动早期、全屏阻断;无主密码时永不显示,零迁移成本) -->
+  <div id="mpUnlockModal" class="modal mp-block hidden">
+    <div class="modal-box">
+      <div class="modal-head"><b><svg class="icon"><use href="#i-key"/></svg>请输入主密码</b></div>
+      <div class="form-col">
+        <div class="tips">本机已启用主密码保护。输入主密码解锁已保存的会话密码(主密码只在本机内存中使用,不会上传)。</div>
+        <label>主密码 <input id="mpUnlockPw" type="password" autocomplete="off" /></label>
+        <div id="mpUnlockMsg" style="color:var(--color-danger);font-size:12px;min-height:16px;"></div>
+        <div class="row"><button class="primary" id="mpUnlockBtn">解锁</button></div>
+        <div class="row hidden" id="mpResetRow"><button id="mpResetBtn" style="color:var(--color-danger);">⚠ 重置:清除主密码与已存密码</button></div>
+        <div class="tips">忘记主密码无法找回(这是安全特性本身)。重置将删除主密码文件(config.key.enc)并清空 config.json 中保存的会话密码:会话列表保留,连接时需重新录入密码。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- v3.0.0 主密码管理模态(启用/更改/关闭,自设置弹窗进入) -->
+  <div id="mpModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><b><svg class="icon"><use href="#i-key"/></svg>主密码</b><span id="mpModeTitle" style="color:var(--color-text-secondary);font-size:12px;flex:1;"></span><button class="close-x" data-close="mpModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="form-col">
+        <label id="mpOldRow">当前主密码 <input id="mpOld" type="password" autocomplete="off" /></label>
+        <label id="mpNewRow">新主密码(至少 6 位) <input id="mpNew" type="password" autocomplete="off" /></label>
+        <label id="mpNew2Row">确认新主密码 <input id="mpNew2" type="password" autocomplete="off" /></label>
+        <div id="mpMsg" style="color:var(--color-danger);font-size:12px;min-height:14px;"></div>
+        <div class="row"><button class="primary" id="mpGo">确定</button><button id="mpCancel2">取消</button></div>
+        <div class="tips" id="mpTips"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- v3.0.0 服务器指纹确认模态(首次连接信任 / 指纹不匹配告警) -->
+  <div id="hkModal" class="modal mp-block hidden">
+    <div class="modal-box">
+      <div class="modal-head"><b id="hkTitle">服务器指纹确认</b></div>
+      <div class="form-col">
+        <div id="hkText" style="font-size:13px;white-space:pre-line;word-break:break-all;"></div>
+        <div id="hkMsg" style="color:var(--color-danger);font-size:12px;min-height:14px;"></div>
+        <div class="row" style="flex-wrap:wrap;">
+          <button class="primary hidden" id="hkTrust"><svg class="icon"><use href="#i-check"/></svg>信任并保存</button>
+          <button class="hidden" id="hkReject"><svg class="icon"><use href="#i-x"/></svg>取消并断开</button>
+          <button class="primary hidden" id="hkUpdate">更新指纹并连接</button>
+          <button class="hidden" id="hkCancel">取消</button>
+        </div>
+        <div class="tips" id="hkTips"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- R-20261120-005 ③ 网关 OTP 验证码弹窗(连接时后端返回 GATEWAY_OTP_REQUIRED 错误码弹出,
+        6 位数字输入,确定后携带 otp 参数自动重试,逻辑在 js/terminal.js connectSsh) -->
+  <div id="gwOtpModal" class="modal mp-block hidden">
+    <div class="modal-box" style="max-width:380px;">
+      <div class="modal-head"><b>网关动态验证码</b></div>
+      <div class="form-col">
+        <div class="tips">网关要求双因子验证,请输入 6 位动态验证码(OTP)后继续。</div>
+        <input id="gwOtpInput" maxlength="6" inputmode="numeric" autocomplete="one-time-code"
+               style="font-size:22px;letter-spacing:8px;text-align:center;width:100%;" placeholder="000000" />
+        <div id="gwOtpMsg" style="color:var(--color-danger);font-size:12px;min-height:16px;"></div>
+        <div class="row"><button class="primary" id="gwOtpOk">确定并重试</button><button id="gwOtpCancel">取消</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="titlebar" data-tauri-drag-region><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="icon"><use href="#i-logo"/></svg>EasySSH<span id="verBadge" class="ver-badge" hidden></span></span>
+      <div id="winControls">
+        <button id="winMin" title="最小化" aria-label="最小化"><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" style="display:block"><line x1="1" y1="5.5" x2="10" y2="5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        <button id="winMax" title="最大化/还原" aria-label="最大化或还原"><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" style="display:block"><rect x="1" y="1" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        <button id="winClose" title="关闭" aria-label="关闭窗口"><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" style="display:block"><line x1="1.8" y1="1.8" x2="9.2" y2="9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="9.2" y1="1.8" x2="1.8" y2="9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+      </div>
+    </div>
+  <div id="bodyrow">
+  <aside id="sidebar">
+    <button id="btnNew" class="primary"><svg class="icon"><use href="#i-plus"/></svg>新建连接</button>
+    <!-- v2.9.0 会话搜索 + 分组管理 + 导入导出 -->
+    <div class="search-box"><svg class="icon"><use href="#i-search"/></svg><input id="sessionSearch" placeholder="搜索主机/名称/备注" autocomplete="off" aria-label="搜索会话" /></div>
+    <div class="sess-tools">
+      <button id="btnNewGroup" title="新建分组" aria-label="新建分组"><svg class="icon"><use href="#i-folder-plus"/></svg>新建分组</button>
+      <button id="btnSessExport" title="导出会话为 JSON(不含密码)"><svg class="icon"><use href="#i-upload"/></svg>导出</button>
+      <button id="btnSessImport" title="从 JSON 导入会话"><svg class="icon"><use href="#i-download"/></svg>导入</button>
+      <button id="btnSessImportExt" title="从 Xshell / PuTTY / Termius / OpenSSH config 导入会话"><svg class="icon"><use href="#i-download"/></svg>外部</button>
+    </div>
+    <ul id="sessionList"></ul>
+  </aside>
+  <!-- v5.0.x 侧栏折叠开关(点击边界缩回/展开侧栏,扩大终端区域) -->
+  <button id="sidebarToggle" title="收起侧边栏" aria-label="收起或展开侧边栏"><svg class="icon" id="sidebarToggleIcon"><use href="#i-chevron-left"/></svg></button>
+
+  <!-- v2.9.0 会话右键菜单 -->
+  <!-- v5(M4) 分屏布局菜单(工具栏「分屏」下拉;数据动作由 js/terminal.js 接线) -->
+  <div id="splitMenu" class="hidden" role="menu" aria-label="分屏布局">
+    <div class="ctx-item" role="menuitem" data-layout="single">恢复单屏</div>
+    <div class="ctx-item" role="menuitem" data-layout="split2v">左右分屏</div>
+    <div class="ctx-item" role="menuitem" data-layout="split2h">上下分屏</div>
+    <div class="ctx-item" role="menuitem" data-layout="grid">四宫格(2×2)</div>
+    <div class="ctx-item" role="menuitem" data-layout="split12">1+2 布局(左大右二小)</div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" role="menuitem" data-newpane>新增窗格(再开一个会话)</div>
+  </div>
+
+  <div id="ctxMenu" class="hidden">
+    <div class="ctx-item" data-act="clone"><svg class="icon"><use href="#i-file"/></svg>克隆会话</div>
+    <div class="ctx-item" data-act="edit"><svg class="icon"><use href="#i-edit"/></svg>编辑备注/分组…</div>
+    <div class="ctx-item" data-act="geo"><svg class="icon"><use href="#i-info"/></svg>查询服务器归属地</div>
+    <div class="ctx-item" data-act="qr"><svg class="icon"><use href="#i-code"/></svg>扫码到手机…</div>
+    <div class="ctx-colors">
+      <span class="ctx-swatch" data-color="#89b4fa" style="background:#89b4fa" title="蓝色标签"></span>
+      <span class="ctx-swatch" data-color="#a6e3a1" style="background:#a6e3a1" title="绿色标签"></span>
+      <span class="ctx-swatch" data-color="#f9e2af" style="background:#f9e2af" title="黄色标签"></span>
+      <span class="ctx-swatch" data-color="#f38ba8" style="background:#f38ba8" title="红色标签"></span>
+      <span class="ctx-swatch" data-color="#cba6f7" style="background:#cba6f7" title="紫色标签"></span>
+      <span class="ctx-swatch" data-color="#94e2d5" style="background:#94e2d5" title="青色标签"></span>
+      <span class="ctx-swatch ctx-nocolor" data-color="" title="清除颜色"><svg class="icon" style="width:11px;height:11px"><use href="#i-x"/></svg></span>
+    </div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item ctx-danger" data-act="delete"><svg class="icon"><use href="#i-trash"/></svg>删除会话</div>
+  </div>
+
+  <!-- v2.9.0 会话编辑弹窗(备注/分组/颜色) -->
+  <div id="sessEditModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><b>编辑会话</b><span id="sessEditTitle"></span><button class="close-x" data-close="sessEditModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="form-col">
+        <label>分组
+          <select id="seGroup"></select>
+        </label>
+        <label>备注(悬停会话时提示,列表中灰色小字显示)
+          <input id="seNote" placeholder="例如:生产库主节点" />
+        </label>
+        <label>标签颜色(标签页标题颜色,可选)</label>
+        <div class="ctx-colors" id="seColors">
+          <span class="ctx-swatch" data-color="#89b4fa" style="background:#89b4fa" title="蓝色"></span>
+          <span class="ctx-swatch" data-color="#a6e3a1" style="background:#a6e3a1" title="绿色"></span>
+          <span class="ctx-swatch" data-color="#f9e2af" style="background:#f9e2af" title="黄色"></span>
+          <span class="ctx-swatch" data-color="#f38ba8" style="background:#f38ba8" title="红色"></span>
+          <span class="ctx-swatch" data-color="#cba6f7" style="background:#cba6f7" title="紫色"></span>
+          <span class="ctx-swatch" data-color="#94e2d5" style="background:#94e2d5" title="青色"></span>
+          <span class="ctx-swatch ctx-nocolor" data-color="" title="无颜色"><svg class="icon" style="width:11px;height:11px"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="row"><button type="button" class="primary" id="seSave">保存</button><button type="button" id="seCancel">取消</button></div>
+        <div class="tips">导入/克隆/新连接的会话都不携带密码,连接时需重新输入。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- v2.9.0 新建分组弹窗 -->
+  <div id="groupModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><b>新建分组</b><button class="close-x" data-close="groupModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="form-col">
+        <label>分组名称 <input id="groupName" placeholder="例如:生产环境" /></label>
+        <div class="row"><button type="button" class="primary" id="groupSave">创建</button></div>
+        <div class="tips">创建后在会话右键「编辑备注/分组」中即可把会话移入分组;分组名可点击展开/收起。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- E6 扫码接力:会话二维码(手机扫码导入;加密/PNG 生成在 Rust 端 src-tauri qrrelay.rs) -->
+  <div id="sessQrModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><b><svg class="icon"><use href="#i-code"/></svg>扫码到手机</b><button class="close-x" data-close="sessQrModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="form-col">
+        <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;">
+          <img id="sessQrImg" alt="会话二维码" style="width:216px;height:216px;flex:none;display:block;background:#fff;border-radius:8px;opacity:0.25;" />
+          <div style="flex:1;min-width:180px;">
+            <div style="font-size:13px;margin-bottom:6px;">选择要发送的会话:</div>
+            <div id="sessQrList" style="max-height:150px;overflow:auto;border:1px solid var(--color-border-input);border-radius:var(--radius-md);padding:4px 8px;"></div>
+            <label class="chk" style="flex-direction:row;align-items:center;gap:8px;margin-top:8px;">
+              <input type="checkbox" id="sessQrIncludePw" /> 包含密码(口令加密携带,建议仅临时使用)
+            </label>
+            <div class="row" style="margin-top:8px;align-items:center;">
+              <span id="sessQrCountdown" style="font-size:12px;color:var(--color-text-secondary);"><span>有效期 </span>120<span> 秒</span></span>
+              <span style="flex:1"></span>
+              <button id="sessQrRefresh"><svg class="icon"><use href="#i-refresh"/></svg>刷新二维码</button>
+            </div>
+          </div>
+        </div>
+        <div id="sessQrCodeBox" class="hidden">
+          <div style="font-size:12px;color:var(--color-text-secondary);margin-bottom:4px;">配对码(8 组,口头输入到手机端):</div>
+          <div id="sessQrCode" style="font-family:monospace;font-size:18px;letter-spacing:3px;word-break:break-all;user-select:all;color:var(--color-text-primary);line-height:1.7;"></div>
+        </div>
+        <div class="tips">二维码加密承载所选会话(主机/端口/用户名/备注/分组/颜色);密码默认不包含。手机端扫码并输入配对码即可导入,有效期 120 秒,过期请刷新。</div>
+        <div id="sessQrMsg" style="color:var(--color-danger);font-size:12px;min-height:14px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- v5.0.8/R-003 外部会话导入来源选择 -->
+  <div id="importExtModal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><b>导入外部会话</b><button class="close-x" data-close="importExtModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="form-col">
+        <div class="ctx-item" role="menuitem" data-extsrc="xshell" style="cursor:pointer">Xshell(自动读取本机 会话管理器 .xsh)</div>
+        <div class="ctx-item" role="menuitem" data-extsrc="putty" style="cursor:pointer">PuTTY(自动读取本机注册表会话)</div>
+        <div class="ctx-item" role="menuitem" data-extsrc="termius" style="cursor:pointer">Termius(选择其导出的 JSON 文件)</div>
+        <div class="ctx-item" role="menuitem" data-extsrc="sshconfig" style="cursor:pointer">OpenSSH config(选择 config 文件)</div>
+        <div class="tips">导入的会话不含密码/私钥口令,连接时需重新输入;与现有会话 主机+端口+用户名 相同的自动跳过。</div>
+      </div>
+    </div>
+  </div>
+
+  <main id="main">
+    <div id="toolbar">
+      <button id="btnSftp" title="SFTP 文件传输"><svg class="icon"><use href="#i-sftp"/></svg>SFTP</button>
+      <button id="btnQuick" title="管理快捷命令"><svg class="icon"><use href="#i-command"/></svg>快捷命令</button>
+      <button id="btnPf" title="本地端口转发"><svg class="icon"><use href="#i-split"/></svg>端口转发</button>
+      <!-- v5(M4) F-M4-01 终端分屏:布局下拉(Ctrl+Shift+D 循环布局 / Ctrl+Alt+方向键切焦点) -->
+      <button id="btnSplit" title="分屏布局(Ctrl+Shift+D 循环切换)" aria-haspopup="menu" aria-controls="splitMenu"><svg class="icon"><use href="#i-terminal"/></svg>分屏</button>
+      <!-- v5.2.0 F-R10-13 批量命令广播:toggle 按钮(Ctrl+Shift+B 切换),开启后多会话同步输入 -->
+      <button id="btnBroadcast" title="批量命令广播(Ctrl+Shift+B 切换)" aria-pressed="false"><svg class="icon"><use href="#i-wifi"/></svg>广播</button>
+      <!-- v5.2.x 宏序列(命令序列自动化):管理模态入口(无全局快捷键,shortcuts.js 不改动) -->
+      <button id="btnMacro" title="宏序列(命令序列自动化)"><svg class="icon"><use href="#i-command"/></svg>宏</button>
+      <button id="btnFind" title="查找终端内容(Ctrl+F)" aria-label="查找终端内容"><svg class="icon"><use href="#i-search"/></svg></button>
+      <div style="flex:1"></div>
+      <button id="btnFeedback" title="使用反馈"><svg class="icon"><use href="#i-chat"/></svg>反馈</button>
+      <button id="btnSettings" title="设置"><svg class="icon"><use href="#i-settings"/></svg>设置</button>
+    </div>
+    <div id="tabbar"></div>
+    <!-- v2.5 在线升级:发现新版本时的顶部提醒条 -->
+    <div id="updateBanner" class="hidden" style="display:none;align-items:center;gap:10px;padding:6px 12px;margin:4px 8px;border:1px solid var(--color-accent);border-radius:var(--radius-md);background:var(--color-success-bg);font-size:12px;">
+      <span id="updateBannerText">发现新版本</span>
+      <span style="flex:1"></span>
+      <button id="btnUpdateDownload" class="primary" style="padding:2px 10px;">下载并校验</button>
+      <button id="btnUpdateSkip" style="padding:2px 8px;">稍后</button>
+    </div>
+    <div id="quickbar"></div>
+    <!-- v5.0.12 工具栏/快捷指令行 折叠开关:点击把 toolbar+quickbar 一并缩回顶部,扩大终端区 -->
+    <button id="barsToggle" title="收起工具栏/快捷指令行" aria-label="收起或展开工具栏与快捷指令行"><svg class="icon" style="width:10px;height:10px"><use href="#i-chevron-up"/></svg></button>
+    <!-- v2.11 终端查找条(Ctrl+F / 🔍 打开,Esc 关闭) -->
+    <div id="findBar" class="hidden">
+      <input id="findInput" placeholder="查找内容…" autocomplete="off" />
+      <button id="findPrev" title="上一个(Shift+回车)" aria-label="上一个匹配">↑</button>
+      <button id="findNext" title="下一个(回车)" aria-label="下一个匹配">↓</button>
+      <span id="findCount"></span>
+      <button id="findClose" title="关闭(Esc)" aria-label="关闭查找"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="terminalArea">
+      <div id="connectPanel" class="panel">
+        <h2>新建连接</h2>
+        <form id="connectForm">
+          <label>主机 <input name="host" placeholder="例如 192.168.1.10" required /></label>
+          <label>端口 <input name="port" type="number" value="22" /></label>
+          <label>用户名 <input name="username" placeholder="root" required /></label>
+          <label>认证方式
+            <select name="authtype" id="authtype">
+              <option value="password">密码</option>
+              <option value="key">私钥文件</option>
+            </select>
+          </label>
+          <label id="pwLabel">密码 <input name="password" type="password" /></label>
+          <label id="keyLabel" style="display:none">私钥路径 <input name="privateKey" placeholder="C:\\keys\\id_rsa" /></label>
+          <label id="ppLabel" style="display:none">私钥口令(可选) <input name="passphrase" type="password" /></label>
+          <!-- R-20261120-005 ③ 网关(可选)折叠区:字段结构与 src-tauri gateway.rs GatewayConfig 对应
+               (host/port/tls/skipVerify/auth/token/username/password/resourceId/backups);
+               逻辑在 js/gateway.js(地址粘贴自动拆分/备用网关增删/连通性检测),连接流程在 js/terminal.js -->
+          <details id="gwSection" class="gw-section" style="border:1px solid var(--color-border-input);border-radius:var(--radius-md);padding:6px 10px;">
+            <summary style="cursor:pointer;font-size:13px;">网关（可选）</summary>
+            <div class="form-col" style="margin-top:6px;">
+              <label class="chk"><input name="gwEnabled" type="checkbox" /> 启用网关</label>
+              <label>网关地址 <input name="gwAddr" placeholder="https://gw.example.com:8443 或 gw.example.com" autocomplete="off" /></label>
+              <div class="row">
+                <label style="flex:1;">端口 <input name="gwPort" type="number" value="443" /></label>
+                <label class="chk" style="flex-direction:row;align-items:center;gap:8px;"><input name="gwTls" type="checkbox" checked /> TLS</label>
+              </div>
+              <label class="chk" style="flex-direction:row;align-items:center;gap:8px;"><input name="gwSkipVerify" type="checkbox" /> 跳过自签证书校验</label>
+              <div id="gwSkipWarn" class="tips" style="display:none;color:var(--color-danger);">⚠ 仅限内网使用:跳过校验存在中间人攻击风险</div>
+              <label>认证方式
+                <select name="gwAuth" id="gwAuth">
+                  <option value="token">Token</option>
+                  <option value="password">账号密码</option>
+                  <option value="inherit">沿用连接凭据</option>
+                </select>
+              </label>
+              <label id="gwTokenLabel">Token <input name="gwToken" type="password" autocomplete="off" /></label>
+              <div id="gwPwRows" style="display:none;">
+                <label>网关用户名 <input name="gwUser" autocomplete="off" /></label>
+                <label>网关密码 <input name="gwPass" type="password" autocomplete="off" /></label>
+              </div>
+              <label>资源 ID <input name="gwResource" placeholder="例如 web-01" autocomplete="off" /></label>
+              <label>备用网关 <span class="tips">(主网关不可达时按顺序尝试)</span></label>
+              <ul id="gwBackups" style="list-style:none;margin:0;padding:0;"></ul>
+              <div class="row">
+                <button type="button" id="gwAddBackup" title="添加备用网关(主网关不可达时按顺序尝试)"><svg class="icon"><use href="#i-plus"/></svg>＋ 添加备用网关</button>
+                <button type="button" id="btnGwCheck" title="检测网关连通性(显示绿/红与延迟)"><svg class="icon"><use href="#i-refresh"/></svg>检测网关连通性</button>
+              </div>
+              <div id="gwCheckMsg" style="font-size:12px;min-height:16px;"></div>
+            </div>
+          </details>
+          <!-- R-20261122-001 端口敲门兼容:knockd 序列敲门 / fwknop 风格 SPA + 连接前本地命令钩子。
+               字段结构与 src-tauri knock.rs KnockCfg 对应;逻辑在 js/knock.js,连接流程在后端 ssh.rs 前置门 -->
+          <details id="knockSection" style="border:1px solid var(--color-border-input);border-radius:var(--radius-md);padding:6px 10px;">
+            <summary style="cursor:pointer;font-size:13px;">端口敲门 / 前置命令（可选）</summary>
+            <div class="form-col" style="margin-top:6px;">
+              <label class="chk" style="flex-direction:row;align-items:center;gap:8px;"><input name="knEnabled" type="checkbox" /> 启用端口敲门</label>
+              <label>敲门类型
+                <select name="knType" id="knType">
+                  <option value="sequence">序列敲门(knockd)</option>
+                  <option value="spa">单包授权 SPA(fwknop)</option>
+                </select>
+              </label>
+              <div id="knSeqRows">
+                <label>敲门端口序列(逗号分隔) <input name="knSequence" placeholder="7000,8000,9000" autocomplete="off" /></label>
+                <div class="row">
+                  <label style="flex:1;">协议
+                    <select name="knProtocol"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
+                  </label>
+                  <label style="flex:1;">序列超时(秒) <input name="knSeqTimeout" type="number" value="10" min="1" max="60" /></label>
+                  <label style="flex:1;">包间隔(毫秒) <input name="knDelayMs" type="number" value="150" min="10" max="2000" /></label>
+                </div>
+              </div>
+              <div id="knSpaRows" style="display:none;">
+                <div class="row">
+                  <label style="flex:1;">SPA 端口 <input name="knSpaPort" type="number" value="62201" /></label>
+                  <label style="flex:1;">开门端口 <input name="knOpenPorts" value="tcp/22" autocomplete="off" /></label>
+                  <label style="flex:1;">开门保持(秒) <input name="knFwTimeout" type="number" value="30" min="1" /></label>
+                </div>
+                <label>加密密钥 <input name="knKey" type="password" autocomplete="off" /></label>
+                <label>HMAC 密钥 <input name="knHmacKey" type="password" autocomplete="off" /></label>
+                <div class="row">
+                  <button type="button" id="knGenKeys" title="生成随机 32 字节 base64 密钥对(等价 fwknop --key-gen)"><svg class="icon"><use href="#i-key"/></svg>生成密钥对</button>
+                  <span class="tips">密钥加密保存(与密码同级),服务器端需使用相同 SPA 包格式</span>
+                </div>
+              </div>
+              <div class="row">
+                <button type="button" id="knImportBtn" title="粘贴 knockd.conf 片段,自动解析 sequence / seq_timeout">从 knockd.conf 导入</button>
+                <span id="knMsg" style="flex:1;font-size:12px;"></span>
+              </div>
+              <div id="knImportBox" style="display:none;">
+                <textarea id="knConfText" rows="5" placeholder="[options]
+    Use_Syslog = [0]
+[openSSH]
+    sequence    = 7000,8000,9000
+    seq_timeout = 10
+    tcpflags    = syn" style="width:100%;font-family:monospace;"></textarea>
+                <button type="button" id="knConfApply">解析并填充</button>
+              </div>
+              <label>连接前本地命令(preConnectCommand,15秒超时,退出0=成功) <input name="preConnectCommand" placeholder="例如: C:\tools\vpn-up.cmd connect" autocomplete="off" /></label>
+              <div class="tips">命令按空白与引号分词后以参数数组直接执行,不经 shell 拼接(无管道/重定向语义);失败将中止连接。</div>
+              <div id="knStatus" class="tips" style="min-height:16px;"></div>
+            </div>
+          </details>
+          <label class="chk"><input name="save" type="checkbox" checked /> 保存会话</label>
+          <div id="keyTools" style="display:none">
+            <button type="button" id="btnGenKey"><svg class="icon"><use href="#i-key"/></svg>一键生成本机密钥对</button>
+            <button type="button" id="btnImportPpk"><svg class="icon"><use href="#i-key"/></svg>导入 PuTTY .ppk</button><!-- v5.2.0/F-R10-14 -->
+            <div id="keyInfo" style="display:none">
+              <div class="krow">私钥(已自动填入上方): <code id="keyPrivPath"></code></div>
+              <div class="krow">公钥文件: <code id="keyPubPath"></code></div>
+              <textarea id="keyPubText" readonly rows="4"></textarea>
+              <div class="row">
+                <button type="button" id="btnCopyPub">复制公钥</button>
+                <button type="button" id="btnInstallKey"><svg class="icon"><use href="#i-plug"/></svg>安装到当前已连服务器</button>
+              </div>
+              <div class="tips">手动上传:复制公钥内容,追加到服务器 ~/.ssh/authorized_keys(一行)。<br>自动安装:先用密码连上服务器,再点上面按钮,之后即可用私钥登录。</div>
+            </div>
+            <div id="keyMsg"></div>
+          </div>
+          <div class="row">
+            <button type="submit" class="primary">连接</button>
+            <button type="button" id="btnCancel">取消</button>
+          </div>
+          <div id="connMsg"></div>
+        </form>
+      </div>
+      <div id="statusBar" role="status" aria-live="polite">就绪</div>
+    </div>
+
+    <!-- SFTP 面板 -->
+    <div id="sftpModal" class="modal hidden">
+      <div class="modal-box wide">
+        <div class="modal-head"><b>SFTP 文件传输</b><span id="sftpTitle"></span><button class="close-x" data-close="sftpModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div class="sftp-path">
+          <button id="sftpUp" aria-label="上级目录"><svg class="icon"><use href="#i-chevron-up"/></svg>上级</button>
+          <input id="sftpPath" value="/root" />
+          <button id="sftpGo">前往</button>
+          <!-- v2.10.0 传输队列入口 -->
+          <button id="btnXferQueue" title="查看传输队列(上传/下载进度)"><svg class="icon"><use href="#i-transfer"/></svg>队列 <span id="xferCount">0</span></button>
+          <!-- R-20261126-065:勾选多文件后一键批量下载(与上传对称) -->
+          <button id="sftpDownload" title="下载勾选的文件/目录(可多选)"><svg class="icon"><use href="#i-download"/></svg>下载选中</button>
+          <button id="sftpUpload" class="primary">上传文件…</button>
+        </div>
+        <div class="sftp-mode">传输模式:
+          <label><input type="radio" name="sftpmode" value="bin" checked /> 二进制(原样,推荐)</label>
+          <label><input type="radio" name="sftpmode" value="text" /> 文本转换(按设置编码)</label>
+          <span class="tips">文本转换:下载 服务器编码→UTF-8,上传 UTF-8→服务器编码</span>
+        </div>
+        <!-- R-20261126-063:点击列名排序(文件名/大小/修改时间,再点切换升/降序,目录始终在前) -->
+        <div id="sftpHead">
+          <span class="fsel"></span>
+          <span class="fname sort-col" data-key="name">文件名<span class="sort-ind"></span></span>
+          <span class="fsize sort-col" data-key="size">大小<span class="sort-ind"></span></span>
+          <span class="ftime sort-col" data-key="mtime">修改时间<span class="sort-ind"></span></span>
+        </div>
+        <div id="sftpList"></div>
+        <div id="sftpMsg"></div>
+        <!-- v2.10.0 拖拽上传提示(拖入文件时显示) -->
+        <div id="sftpDropHint" class="hidden"><svg class="icon"><use href="#i-download"/></svg>松开鼠标上传到当前目录</div>
+      </div>
+    </div>
+
+    <!-- v2.10.0 SFTP 远端文件右键菜单 -->
+    <!-- v4.3.2:多选模式下仅显示 下载/删除/属性/刷新;单选增加 属性/计算大小 -->
+    <div id="sftpCtx" class="hidden">
+      <div class="ctx-item" data-act="download"><svg class="icon"><use href="#i-download"/></svg>下载…</div>
+      <div class="ctx-item" data-act="props"><svg class="icon"><use href="#i-info"/></svg>属性…</div>
+      <div class="ctx-item" data-act="du"><svg class="icon"><use href="#i-ruler"/></svg>计算大小（目录）</div>
+      <div class="ctx-item" data-act="rename"><svg class="icon"><use href="#i-edit"/></svg>重命名…</div>
+      <div class="ctx-item" data-act="mkdir"><svg class="icon"><use href="#i-folder"/></svg>新建目录…</div>
+      <div class="ctx-item" data-act="refresh"><svg class="icon"><use href="#i-refresh"/></svg>刷新</div>
+      <!-- R-20261126-065:把当前目录设为 SFTP 默认进入目录(再点一次取消固定) -->
+      <div class="ctx-item" data-act="sethome"><svg class="icon"><use href="#i-folder"/></svg>默认进入此目录</div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-item ctx-danger" data-act="delete"><svg class="icon"><use href="#i-trash"/></svg>删除</div>
+    </div>
+
+    <!-- v4.3.2 SFTP 属性弹窗 -->
+    <div id="sftpPropsModal" class="modal hidden">
+      <div class="modal-box">
+        <div class="modal-head"><b><svg class="icon"><use href="#i-info"/></svg>属性</b><span id="sftpPropsTitle"></span><button class="close-x" data-close="sftpPropsModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div class="form-col">
+          <div id="sftpPropsBody" style="max-height:52vh;overflow:auto;font-size:13px;"></div>
+          <div id="sftpPropsDuRow" style="display:none;">
+            <button class="primary" id="sftpPropsDu"><svg class="icon"><use href="#i-ruler"/></svg>计算目录大小</button>
+            <span id="sftpPropsDuResult" style="font-size:13px;"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- v2.10.0 传输队列弹窗 -->
+    <div id="xferModal" class="modal hidden">
+      <div class="modal-box wide">
+        <div class="modal-head"><b>传输队列</b><span id="xferTitle"></span><button class="close-x" data-close="xferModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div id="xferList"></div>
+        <div class="row" style="justify-content:space-between;align-items:center;">
+          <span class="tips">文本模式/编码跟随 SFTP 面板的传输模式设置;任务由后台队列执行,关闭窗口不影响传输。</span>
+          <button id="btnXferClear"><svg class="icon"><use href="#i-trash"/></svg>清空已完成</button>
+        </div>
+        <!-- v4.0.10 传输进度覆盖层：上传/下载进行中常驻显示，完成后才移除 -->
+        <div id="xferOverlay" style="position:absolute;inset:0;z-index:150;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;">
+          <div style="font-weight:bold;color:var(--color-accent);">传输进行中…</div>
+          <div id="xferOverlayList" style="width:78%;max-width:520px;display:flex;flex-direction:column;gap:10px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 使用反馈弹窗 -->
+    <!-- v4.3.3-ui:弹窗加大 + 四边留白增加;反馈内容标签后新增「计算字数」按钮 -->
+    <div id="fbModal" class="modal hidden">
+      <div class="modal-box fb-box">
+        <div class="modal-head"><b>使用反馈</b><button class="close-x" data-close="fbModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div class="form-col">
+          <label>反馈类型
+            <select id="fbType">
+              <option>功能建议</option>
+              <option>问题反馈</option>
+              <option>其他</option>
+            </select>
+          </label>
+          <label>联系方式(选填,便于回访:邮箱/QQ/微信)
+            <input id="fbContact" placeholder="选填" />
+          </label>
+          <label>反馈内容(5-2000 字)
+            <textarea id="fbContent" rows="10" placeholder="请描述您的建议或遇到的问题;若为问题,欢迎附上复现步骤"></textarea>
+          </label>
+          <div class="row" style="justify-content:space-between;align-items:center;">
+            <button type="button" id="fbCount"><svg class="icon"><use href="#i-code"/></svg>计算字数</button>
+            <span id="fbCountResult" style="font-size:12px;color:var(--color-text-primary);"></span>
+          </div>
+          <!-- v5.1.7 (R-20261115-005):多媒体附件(PNG/JPEG/GIF/WebP,单文件≤8MB,最多3个) -->
+          <div class="row" style="align-items:center;">
+            <button type="button" id="fbAttach"><svg class="icon"><use href="#i-download"/></svg>添加截图/图片</button>
+            <span style="font-size:12px;color:var(--color-text-secondary);">选填 · PNG/JPEG/GIF/WebP · 单个≤8MB · 最多3个</span>
+          </div>
+          <div id="fbFiles" style="display:none;font-size:12px;"></div>
+          <div class="row">
+            <button type="button" class="primary" id="fbSubmit">提交反馈</button>
+            <span id="fbMsg" style="font-size:12px;"></span>
+          </div>
+          <div class="tips">反馈经加密通道提交到官网(easyssh.cn),附件同样全程加密,服务端会做图片类型校验并剥离位置等隐私元数据后存储。被官方回复并公开的反馈会展示在官网下载页「使用反馈精选」中,欢迎到 <a href="#" id="fbOpenSite" style="color:var(--color-accent);">easyssh.cn/download.html</a> 查看。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设置弹窗 -->
+    <div id="settingsModal" class="modal hidden">
+      <div class="modal-box set-box">
+        <div class="modal-head"><b>设置</b><button class="close-x" data-close="settingsModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <!-- v5 M3:卡片式设置(左侧分组导航 + 右侧内容区,参照 prototype.html 设置视图)。
+             全部既有设置项归入分组,一项不落;JS 动态注入区(#setTermBody/#setNetBody)保持锚点。 -->
+        <div class="settings-wrap">
+          <nav class="settings-nav" aria-label="设置分组">
+            <div class="group-title">工作区</div>
+            <button type="button" class="item on" data-panel="general"><svg class="icon"><use href="#i-settings"/></svg>常规</button>
+            <button type="button" class="item" data-panel="appearance"><svg class="icon"><use href="#i-palette"/></svg>外观</button>
+            <button type="button" class="item" data-panel="terminal"><svg class="icon"><use href="#i-terminal"/></svg>终端</button>
+            <button type="button" class="item" data-panel="sftp"><svg class="icon"><use href="#i-sftp"/></svg>SFTP</button>
+            <div class="group-title">系统</div>
+            <button type="button" class="item" data-panel="network"><svg class="icon"><use href="#i-wifi"/></svg>网络</button>
+            <!-- v5.2.x 备份与同步(配置打包导出/导入 + WebDAV 云同步) -->
+            <button type="button" class="item" data-panel="backup"><svg class="icon"><use href="#i-transfer"/></svg>备份与同步</button>
+            <button type="button" class="item" data-panel="update"><svg class="icon"><use href="#i-arrow-up"/></svg>升级</button>
+            <button type="button" class="item" data-panel="shortcuts"><svg class="icon"><use href="#i-download"/></svg>快捷方式</button>
+            <button type="button" class="item" data-panel="about"><svg class="icon"><use href="#i-help"/></svg>关于</button>
+          </nav>
+          <div class="settings-body">
+            <!-- 常规 -->
+            <section class="settings-panel on" data-panel="general">
+              <h1>常规</h1>
+              <p class="desc">应用基础行为配置。</p>
+              <div class="card">
+                <h2>语言</h2>
+                <div class="form-col">
+                  <label>界面语言
+                    <select id="setLang">
+                      <option value="zh-CN">简体中文(默认)</option>
+                      <option value="zh-TW">繁體中文</option>
+                      <option value="en">English</option>
+                      <option value="ko">한국어</option>
+                    </select>
+                  </label>
+                  <div class="tips">切换后立即生效,无需重启;下次启动按此语言加载。</div>
+                </div>
+              </div>
+            </section>
+            <!-- 外观 -->
+            <section class="settings-panel" data-panel="appearance">
+              <h1>外观</h1>
+              <p class="desc">深浅主题与终端皮肤(相互独立:界面主题不影响终端底色)。</p>
+              <div class="card">
+                <h2>界面主题</h2>
+                <div class="form-col">
+                  <label>界面主题(深色 / 浅色,终端区域始终保持深色底)
+                    <select id="setUiTheme">
+                      <option value="dark">深色(默认)</option>
+                      <option value="light">浅色</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div class="card">
+                <h2>终端皮肤</h2>
+                <div class="form-col">
+                  <label>皮肤(只影响终端配色)
+                    <select id="setTheme">
+                      <option value="dracula">Dracula 深色(默认)</option>
+                      <option value="pureblack">纯黑</option>
+                      <option value="solarized">Solarized Dark</option>
+                      <option value="light">浅色</option>
+                      <option value="matrix">Matrix 绿</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </section>
+            <!-- 终端 -->
+            <section class="settings-panel" data-panel="terminal">
+              <h1>终端</h1>
+              <p class="desc">字体、编码与终端行为;「保存并应用」后生效。</p>
+              <div class="card">
+                <h2>字体与编码</h2>
+                <div class="form-col">
+                  <label>字体
+                    <select id="setFont">
+                      <option value="Consolas">Consolas</option>
+                      <option value="Courier New">Courier New</option>
+                      <option value="Cascadia Mono">Cascadia Mono</option>
+                      <option value="Microsoft YaHei Mono">Microsoft YaHei Mono</option>
+                      <option value="SimSun">SimSun(宋体)</option>
+                    </select>
+                  </label>
+                  <label>字号 <input id="setSize" type="number" min="9" max="32" value="14" /></label>
+                  <label>编码
+                    <select id="setEnc">
+                      <option value="utf8">UTF-8</option>
+                      <option value="gbk">GBK(中文)</option>
+                      <option value="gb18030">GB18030</option>
+                      <option value="big5">Big5(繁体)</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div class="card">
+                <h2>终端行为</h2>
+                <div class="form-col">
+                  <label>回滚行数(修改后立即对已打开终端生效)
+                    <select id="setScrollback">
+                      <option value="5000">5000 行(默认)</option>
+                      <option value="10000">10000 行</option>
+                      <option value="50000">50000 行</option>
+                    </select>
+                  </label>
+                  <label class="chk" style="flex-direction:row;align-items:center;gap:8px;">
+                    <input type="checkbox" id="setCopyOnSelect" /> 选中即复制
+                  </label>
+                </div>
+              </div>
+              <div class="card">
+                <h2>会话日志</h2>
+                <div class="form-col">
+                  <label class="chk" style="flex-direction:row;align-items:center;gap:8px;">
+                    <input type="checkbox" id="setSessLog" /> 会话日志(按 <code>&lt;主机&gt;-&lt;日期&gt;.log</code> 记录远端输出,不含键盘输入)
+                  </label>
+                  <label>日志目录(留空 = 程序同目录 logs/)
+                    <input id="setLogDir" placeholder="留空 = 程序同目录 logs/" />
+                  </label>
+                </div>
+              </div>
+              <div class="card">
+                <h2>渲染与光标</h2>
+                <!-- v5(M2) 动态注入锚点:settings.js tcBuildDom() 注入 -->
+                <div id="setTermBody"></div>
+              </div>
+            </section>
+            <!-- SFTP -->
+            <section class="settings-panel" data-panel="sftp">
+              <h1>SFTP</h1>
+              <p class="desc">文件传输偏好。</p>
+              <div class="card">
+                <h2>传输模式</h2>
+                <div class="tips">二进制 / 文本转换模式在 SFTP 面板顶部即时选择并即时生效,无需在此保存。</div>
+              </div>
+            </section>
+            <!-- 网络 -->
+            <section class="settings-panel" data-panel="network">
+              <h1>网络</h1>
+              <p class="desc">代理与跳板链(按会话配置)。</p>
+              <div class="card">
+                <h2>代理与跳板</h2>
+                <!-- v5(M2) 动态注入锚点:settings.js npBuildDom() 注入 -->
+                <div id="setNetBody"></div>
+              </div>
+            </section>
+            <!-- 升级 -->
+            <section class="settings-panel" data-panel="update">
+              <h1>升级</h1>
+              <p class="desc">在线升级(全程加密校验)。</p>
+              <div class="card">
+                <h2>检查更新</h2>
+                <div class="form-col">
+                  <div class="row" style="align-items:center;">
+                    <button id="btnUpdateCheck"><svg class="icon"><use href="#i-refresh"/></svg>检查更新</button>
+                    <button id="btnSettingsDownload" class="primary" style="display:none;"><svg class="icon"><use href="#i-download"/></svg>下载并校验</button>
+                    <span id="updateMsg" style="flex:1;font-size:12px;color:var(--color-text-primary);white-space:pre-line;"></span>
+                  </div>
+                  <div id="updateNotes" style="display:none;white-space:pre-line;color:var(--color-text-primary);background:var(--color-info-bg);border:1px solid var(--color-border-input);border-radius:var(--radius-md);padding:8px 10px;margin-top:6px;font-size:12px;line-height:1.6;"></div>
+                  <div class="tips">启动时自动检测,运行期间每 1 小时检测一次;检测与下载均走加密接口,仅识别 v2.5.0 及以上的新版本</div>
+                </div>
+              </div>
+              <!-- v5.1.0 隐私:匿名使用统计开关 -->
+              <div class="card">
+                <h2>隐私</h2>
+                <div class="form-col">
+                  <div class="row" style="align-items:center;">
+                    <label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer;">
+                      <input type="checkbox" id="setStats" style="width:15px;height:15px;accent-color:var(--color-accent);" />
+                      参与匿名使用统计（默认开启）
+                    </label>
+                    <span id="statsMsg" style="flex:1;font-size:12px;color:var(--color-text-secondary);"></span>
+                  </div>
+                  <div class="tips">为改进软件,EasySSH 会在每天首次启动时后台上报一次匿名统计:操作系统版本、CPU/内存/磁盘容量档位、软件版本、系统语言与公网IP前两段地域。全程去标识化——不含主机名、网卡地址、完整IP等任何身份信息,经加密通道传输,<b>仅用于统计,不作其他任何用途,不与第三方共享</b>。取消勾选即关闭,关闭后不再上报。</div>
+                </div>
+              </div>
+            </section>
+            <!-- v5.0.9/F-R9-01 快捷方式（手动点击生成） -->
+            <section class="settings-panel" data-panel="shortcuts">
+              <h1>快捷方式</h1>
+              <p class="desc">手动点击生成桌面/快速启动栏快捷方式（升级完成后也会自动同步刷新指向新版）。</p>
+              <div class="card">
+                <h2>生成快捷方式</h2>
+                <div class="form-col">
+                  <div class="row" style="align-items:center;">
+                    <button id="btnMakeDesktop"><svg class="icon"><use href="#i-download"/></svg>生成桌面快捷方式</button>
+                    <button id="btnMakeQuickLaunch"><svg class="icon"><use href="#i-download"/></svg>生成快速启动栏快捷方式</button>
+                    <span id="shortcutMsg" style="flex:1;font-size:12px;color:var(--color-text-secondary);"></span>
+                  </div>
+                  <div class="tips">桌面快捷方式 = 桌面上的 EasySSH.lnk；快速启动栏快捷方式 = 任务栏固定区(User Pinned\TaskBar)的 EasySSH.lnk,生成后固定在任务栏。同名快捷方式会被覆盖更新,重复点击安全。在线升级完成后,两类快捷方式会自动指向新版本文件。</div>
+                </div>
+              </div>
+            </section>
+            <!-- v5.2.x 备份与同步:本地 .esshbak 导出/导入 + WebDAV 云同步(事件逻辑在 settings.js bsXxx 区) -->
+            <section class="settings-panel" data-panel="backup">
+              <h1>备份与同步</h1>
+              <p class="desc">本地备份与云端同步(.esshbak 加密包 / WebDAV)。</p>
+              <div class="card">
+                <h2>本地备份</h2>
+                <div class="form-col">
+                  <label>口令(至少 8 位,用于加密/解密备份包)
+                    <div class="bs-pwrow"><input id="bsPass" type="password" autocomplete="off" /><button type="button" class="bs-eye" data-for="bsPass">👁 显示</button></div>
+                  </label>
+                  <div class="row" style="align-items:center;flex-wrap:wrap;">
+                    <button id="btnBakExport"><svg class="icon"><use href="#i-download"/></svg>导出 .esshbak</button>
+                    <button id="btnBakImport"><svg class="icon"><use href="#i-upload"/></svg>导入 .esshbak</button>
+                    <span id="bsBakMsg" class="bs-msg"></span>
+                  </div>
+                  <div class="tips">导出包含全部会话、设置与已知主机指纹(不含私钥文件——私钥与本机 DPAPI 绑定,无法跨机迁移,请在目标机重建)。导入前自动备份 config.json,可预检后选择「合并(保留现有)」或「整包替换」。</div>
+                </div>
+              </div>
+              <div class="card">
+                <h2>WebDAV 云同步</h2>
+                <div class="form-col">
+                  <label>服务器地址 <input id="bsDavUrl" placeholder="https://dav.example.com/dav" autocomplete="off" /></label>
+                  <div class="row">
+                    <label style="flex:1;">用户名(可空)<input id="bsDavUser" autocomplete="off" /></label>
+                    <label style="flex:1;">密码(可空)
+                      <div class="bs-pwrow"><input id="bsDavPass" type="password" autocomplete="off" /><button type="button" class="bs-eye" data-for="bsDavPass">👁 显示</button></div>
+                    </label>
+                  </div>
+                  <label>文件名<input id="bsDavFile" placeholder="easyssh-backup.esshbak" /></label>
+                  <div class="row" style="align-items:center;flex-wrap:wrap;">
+                    <button id="btnDavSave"><svg class="icon"><use href="#i-check"/></svg>保存配置</button>
+                    <button id="btnDavTest"><svg class="icon"><use href="#i-refresh"/></svg>测试连接</button>
+                    <button id="btnDavPush"><svg class="icon"><use href="#i-upload"/></svg>上传备份</button>
+                    <button id="btnDavPull"><svg class="icon"><use href="#i-download"/></svg>拉取恢复</button>
+                    <span id="bsDavMsg" class="bs-msg"></span>
+                  </div>
+                  <div class="tips">上传/拉取使用上方「本地备份」的口令加密备份包;WebDAV 密码保存于 config.json 设置段(config.json 本身有加密语义)。拉取恢复同样会先自动备份本机 config.json;注意:拉取不支持预检,执行前需选择合并或替换模式。</div>
+                </div>
+              </div>
+            </section>
+            <!-- 关于 -->
+            <section class="settings-panel" data-panel="about">
+              <h1>关于</h1>
+              <p class="desc">版本与安全信息。</p>
+              <div class="card">
+                <h2>版本</h2>
+                <div class="tips" id="aboutVer">EasySSH v5</div>
+              </div>
+              <div class="card">
+                <h2>安全</h2>
+                <div class="form-col">
+                  <div class="row" style="align-items:center;flex-wrap:wrap;">
+                    <b style="font-size:13px;display:inline-flex;align-items:center;gap:4px;"><svg class="icon"><use href="#i-key"/></svg>主密码保护:</b>
+                    <span id="mpStatus" style="font-size:12px;color:var(--color-text-secondary);">…</span>
+                    <button id="btnMpEnable">启用</button>
+                    <button id="btnMpChange" style="display:none">更改</button>
+                    <button id="btnMpDisable" style="display:none">关闭</button>
+                  </div>
+                  <div class="tips">启用后 config.key 会被主密码包裹(config.key.enc):即使 config.json 与密钥文件一起被拷走,没有主密码也解不出已保存的会话密码。首次连接服务器时会弹出指纹确认,防中间人攻击。</div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end;padding-top:10px;flex:none;">
+          <button class="primary" id="setSave"><svg class="icon"><use href="#i-check"/></svg>保存并应用</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- v5.2.x 备份导入预检/拉取恢复弹窗(设置→备份与同步) -->
+    <div id="bsImportModal" class="modal hidden">
+      <div class="modal-box">
+        <div class="modal-head"><b id="bsImportTitle">导入备份预检</b><button class="close-x" data-close="bsImportModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div class="form-col" style="padding:10px 14px;gap:10px;">
+          <div id="bsImportDesc" class="bs-msg" style="white-space:pre-line;"></div>
+          <div id="bsPreflight" class="bs-preflight" style="display:none;"></div>
+          <details id="bsConflicts" style="display:none;">
+            <summary id="bsConflictsSummary">冲突列表(最多显示 50 条)</summary>
+            <ul id="bsConflictList" class="bs-conflict-list"></ul>
+          </details>
+          <div class="row" style="justify-content:flex-end;">
+            <button id="bsMergeBtn">合并(保留现有)</button>
+            <button id="bsReplaceBtn" class="bs-danger">整包替换</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 快捷命令管理 -->
+    <div id="quickModal" class="modal hidden">
+      <div class="modal-box">
+        <div class="modal-head"><b>快捷命令管理</b><button class="close-x" data-close="quickModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <ul id="quickList"></ul>
+        <!-- v5(M4) F-M4-04 脚本库宏:cmd 支持多行(每行一条命令按序执行)与变量占位符 -->
+        <div class="sftp-path">
+          <input id="quickName" placeholder="按钮名,如:查磁盘" style="width:120px" />
+          <textarea id="quickCmd" rows="3" placeholder="命令,支持多行按序执行与占位符:&#10;tail -n {{input:行数}} {{input:日志路径}}&#10;echo 登录用户 {{user}}@{{host}}:{{port}}" style="flex:1"></textarea>
+          <input id="quickInterval" type="number" min="0" step="50" placeholder="间隔ms" title="多行宏的执行间隔(毫秒,默认 300)" style="width:80px" />
+          <button class="primary" id="quickAdd">添加</button>
+        </div>
+        <div class="tips">点击工具栏「⚡ 快捷命令」旁的按钮即可发送到当前终端。多行 = 顺序宏(按行依次执行,间隔默认 300ms)。
+          占位符:<code>{{host}}</code>/<code>{{port}}</code>/<code>{{user}}</code> 自动取当前会话参数;<code>{{input:提示文字}}</code> 执行时弹窗填参(记住上次值)。</div>
+      </div>
+    </div>
+    <div id="pfModal" class="modal hidden">
+      <div class="modal-box wide">
+        <div class="modal-head"><b>本地端口转发</b><span id="pfTitle"></span><button class="close-x" data-close="pfModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <ul id="pfList"></ul>
+        <div class="sftp-path">
+          <input id="pfName" placeholder="名称,如:内网MySQL" style="width:140px" />
+          <input id="pfLocalPort" placeholder="本地端口" style="width:90px" />
+          <input id="pfRemoteHost" placeholder="目标主机,留空=SSH服务器" style="flex:1;min-width:180px" />
+          <input id="pfRemotePort" placeholder="目标端口" style="width:90px" />
+          <button class="primary" id="pfAdd">启动</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;">
+          <input type="checkbox" id="pfSocks" />
+          使用 SOCKS 4 或 5 动态转发(无需设置远程端口)
+        </label>
+        <div class="tips" id="pfTips">连接建立后,访问本机 127.0.0.1:本地端口 的流量将经加密隧道由 SSH 服务器转发到 目标主机:目标端口(可用于安全访问内网数据库/管理台)。会话断开转发自动停止。</div>
+      </div>
+    </div>
+
+    <!-- v5.2.x 宏序列(命令序列自动化):列表视图 + 步骤编辑器;数据存 localStorage(easyssh.macros) -->
+    <div id="macroModal" class="modal hidden">
+      <div class="modal-box">
+        <div class="modal-head"><b>宏序列管理</b><span id="macroRunBadge" class="hidden" style="color:var(--color-accent);font-size:12px;flex:1;">运行中…</span><button class="close-x" data-close="macroModal"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div id="macroListView">
+          <ul id="macroList"></ul>
+          <div class="row" style="margin-top:8px;">
+            <button class="primary" id="btnMacroNew"><svg class="icon"><use href="#i-plus"/></svg>新建宏</button>
+            <button id="btnMacroStop" class="hidden" style="color:var(--color-danger);">停止宏</button>
+          </div>
+          <div class="tips">宏按步骤向当前活动窗格依次发送命令;带「等待输出正则」的步骤会等待输出匹配后再继续,超时(默认 10000ms)自动中止。运行中可随时点「停止宏」。</div>
+        </div>
+        <div id="macroEditor" class="hidden">
+          <div class="modal-head" style="padding-bottom:6px;"><b id="macroEditorTitle">新建宏</b></div>
+          <div class="sftp-path" style="margin-bottom:8px;">
+            <input id="macroName" placeholder="宏名称,如:部署应用" style="flex:1" />
+            <button class="primary" id="macroSave">保存宏</button>
+            <button id="macroCancelEdit">取消</button>
+          </div>
+          <div id="macroSteps"></div>
+          <div class="row" style="margin-top:8px;">
+            <button id="macroAddStep"><svg class="icon"><use href="#i-plus"/></svg>添加步骤</button>
+          </div>
+          <div class="tips">每步:命令 + 发送前延时(毫秒);可选「等待输出正则」——发送后等待输出匹配该正则再继续,超时毫秒默认 10000。步骤可增删与上下移动。</div>
+          <div id="macroMsg" style="color:var(--color-danger);font-size:12px;min-height:14px;"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="assets/xterm.js"></script>
+  <script src="assets/addon-fit.js"></script>
+  <script src="assets/addon-search.js"></script>
+  <!-- v5 M2 F-M2-04:WebGL 渲染插件(vendor 本地文件,来源 @xterm/addon-webgl@0.18.0 dist,MIT;
+       运行时零 CDN、零 npm;加载失败/上下文丢失由 js/terminal.js 自动回退 DOM 渲染器) -->
+  <script src="vendor/addon-webgl.js"></script>
+  </div>
+  <script src="assets/i18n-dict.js"></script>
+  <script src="assets/i18n.js"></script>
+  <script src="tauri-bridge.js"></script>
+  <script src="win-controls.js"></script>
+  <!-- W-A1 移动端键盘高度修正（visualViewport 防软键盘遮挡终端输入行） -->
+  <script src="js/mobile-viewport.js"></script>
+  <script src="assets/i18n-dict.js"></script>
+  <script src="assets/i18n.js"></script>
+  <!-- v5 M1:renderer.js 已拆分为 ES Modules(原文件保留为注释垫片),入口 js/main.js -->
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

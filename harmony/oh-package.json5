@@ -1,0 +1,11 @@
+{
+  "modelVersion": "6.26.22",
+  "name": "easyssh-harmony",
+  "version": "0.1.0",
+  "description": "EasySSH HarmonyOS shell project (H1 fast-path stage 1).",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {
+  }
+}

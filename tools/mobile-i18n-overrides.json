@@ -1,0 +1,13 @@
+{
+  "$schema": "tools/mobile-i18n-overrides.json",
+  "_doc": [
+    "手机端 i18n 人工覆盖表 —— 构建期生成工具的唯一人工入口（tools/gen-mobile-i18n.mjs）。",
+    "anchors：手工锚点。手机端 id → 桌面中文原文。仅当内容归一化匹配对不上、但语义确为同一条时填写。",
+    "mobileOnly：手机端独有词条（桌面无对应原文）的四语译文，按 id 给全四语；允许只给部分语言，缺失语言回落 zh-CN。",
+    "overrides：已存在 id 的人工改译（优先于鸿蒙/安卓现状与桌面锚点）。",
+    "约束：这里只放译文，不做机器翻译；zh-TW 必须是真繁体，禁止简体直接回退。"
+  ],
+  "anchors": {},
+  "mobileOnly": {},
+  "overrides": {}
+}

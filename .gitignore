@@ -1,0 +1,104 @@
+src-tauri/target/
+target/
+node_modules/
+dist/
+dist-v4/
+tools/NSIS/
+tools/MinGit/
+tools/gitconfig
+release-log.md
+
+update-keys.json
+*.tgz
+
+# v5(M1)/S-OTA-05：发布机 OTA 签名私钥——仅发布机持有，严禁入库/入源码包/CI
+docs/v5/update-sign-private.key
+
+tools/.gitee-token
+
+# 工作过程截图等内部产物——禁止入库/入源码包
+appeal-screens/
+shots/
+fp-screenshots/
+
+# 需求与反馈记录池(用户内容,机密禁止入库)
+reqpool/
+
+# R-20261120-009: easyssh-gateway/ 源码目录本身允许入库/入源码包/入 repo-sync 推送,
+# 但网关密钥真件与现网配置禁入(模板 keys.example.php / config.toml.template 允许入库)
+easyssh-gateway/keys.php
+easyssh-gateway/config.toml
+easyssh-gateway/*.key
+easyssh-gateway/private/
+easyssh-gateway/target/
+
+# R-20261202-002: 鸿蒙工程——构建产物/缓存/IDE/签名机密禁入,源码入库
+harmony/entry/build/
+harmony/.hvigor/
+harmony/.idea/
+harmony/.sign/
+harmony/ohos/
+
+# 产物归档目录(工作区归档惯例,禁止入库防仓库膨胀——2026-12-03 历史瘦身后再吞防线)
+软件端/
+网关端/
+网站端/
+release-backup/
+harmony/.e2test/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# graft's local repository settings — not committed.
+/.graft/
+keys/*.jks
+keys/*.keystore
+keys/*.p12
+keys/*.credentials.txt
+dist/bak/
+tools/*.log
+tools/*.err
+android/*.log
+android/build-rust-core.log
+harmony/*.log
+*.tmp
+keys/*.key
+keys/ota-ed25519*
+# forensic noise (2026-12-13): logs / backups must never enter the repo
+docs/it-v535b/*.log
+docs/it-v535b/*.log.err
+docs/it-v535b/*.esshbak
+*.esshbak
+release-log.md.bak-*
+# test-data pollution guards (2026-12-13, LEAD review)
+tools/davroot/
+*.bak-version-*
+docs/it-v535b/release-log.bak-*
+# forensic artifacts under docs/it-*: keep only *.md (documents) and fixture-*.xml (regression fixtures)
+docs/it-*/*.json
+docs/it-*/*.xml
+!docs/it-*/fixture-*.xml
+docs/it-*/*.err
+docs/it-*/*.jpeg
+docs/it-*/*.png
+docs/it-*/*.txt
+docs/it-*/*.log
+docs/it-*/e5-final-*/
+docs/it-*/e5c-*/
+docs/clickable-risk-inventory.md
+docs/android-inset-risk-inventory.md
+# secrets / runtime keys must never enter the repo or delivery dir
+*.dpapi
+.secrets/
+ota-ed25519.key*
+config.key
+config.json.bak*
+tools/dev-ssh-host-key
+**/api/feedback/keys.php
+# ???????????2026-12-13?
+tools/dev-ssh-host-key.pub
+ui-timing.json
+# 说明：docs/it-v535b 下的 *.py / *.sh 是 C-03 与发布回读链的**可复用步骤**（patch-nocache、
+# readback、remote-ops、final-sweep），不是一次性取证件 → 不再按扩展名忽略（上轮过度收窄已回退）。
+# 取证件仍按下面的 docs/it-* 模式（json/xml/jpeg/png/txt/log/err）忽略。
+release-backup/
