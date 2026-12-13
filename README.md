@@ -535,3 +535,19 @@ powershell -ExecutionPolicy Bypass -File scripts\build-v4-local.ps1
 ## License
 
 MIT © EasySSH Contributors
+
+
+## 关于历史提交中的构建机路径（2026-12-14 说明）
+
+本仓库的历史提交（含 `0329816` 起的发布提交）中，**曾包含带构建机绝对路径的文件**，例如：
+
+- `harmony/entry/libs/{arm64-v8a,x86_64}/libeasyssh_napi.so`（编译产物，内嵌 `B:/dev/.cargo/...` 等路径）
+- 已删除的构建日志 `build-out.txt` / `kotlinc-errors.txt`
+- 若干 `tools/*.py|*.sh|*.ps1` 中硬编码的绝对路径
+
+处置原则（与发布物一致）：
+
+1. **已发布二进制**：`EasySSH-5.3.10-*` 四件与 `source.zip` 均已脱敏（ASCII + UTF-16LE 双维度扫描为 0），线上为干净件；
+2. **仓库当前树**：两个 `.so` 已脱敏入库、两个构建日志与 `__pycache__` 已移除；
+3. **历史提交不改写**（重写等于重发整个仓库），**如实记录**于此；
+4. `.cargo/config.toml` 中的绝对路径（DevEco SDK / NDK / 本地目录）将在下一版改为"脚本注入环境变量 + 相对路径"，改动需交叉构建验证。

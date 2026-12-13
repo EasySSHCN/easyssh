@@ -240,6 +240,31 @@ foreach ($sf in $sumsFiles) {
 }
 Write-Host '    提示：发布链顺序 = 构建 → 脱敏门禁(1.6) → gen-sums.ps1 → 上传(2)'
 
+# ---- 1.8 反向核：**文件 → 清单**（R-20261214c：今晚两次"换了文件没换清单"，都因缺这一步） ----
+#   目录里存在、但清单未列入的"产物文件"⇒ 中止（README/*.txt/*.md 等说明文件豁免）。
+#   与 1.7 的"清单 → 文件"合起来才是双向核。
+foreach ($sf in $sumsFiles) {
+    $listed = @{}
+    foreach ($ln in (Get-Content -LiteralPath $sf.FullName -ErrorAction SilentlyContinue)) {
+        if ($ln -match '^\s*[0-9A-Fa-f]{64}\s+\*?(.+?)\s*$') { $listed[$Matches[1].Trim()] = $true }
+    }
+    $unlisted = @()
+    $scanRoot = Split-Path -Parent $sf.FullName
+    foreach ($f in (Get-ChildItem -Path $scanRoot -File -Recurse -ErrorAction SilentlyContinue)) {
+        if ($f.Name -match '^SHA256SUMS') { continue }
+        if ($f.Extension -match '^\.(txt|md|json|html)$') { continue }
+        $rel = $f.FullName.Substring($scanRoot.Length).TrimStart('\', '/')
+        $rel = $rel -replace '\\', '/'
+        if (-not $listed.ContainsKey($rel)) { $unlisted += $rel }
+    }
+    if ($unlisted.Count -gt 0) {
+        Write-Host ("✗ 反向核失败：以下产物在目录内但未列入 {0}（换发后忘记重算清单）" -f $sf.Name) -ForegroundColor Red
+        $unlisted | ForEach-Object { Write-Host ("     NOT_LISTED " + $_) -ForegroundColor Red }
+        exit 1
+    }
+    Write-Host ("     {0}: 反向核通过（目录内产物均在清单内）" -f $sf.Name)
+}
+
 # ---- 2. 上传到发布机 incoming ----
 $remoteIncoming = "/opt/dsh/workspace/incoming/v$Version"
 ssh -i $key -p $Port -o BatchMode=yes $Server ("rm -rf " + $remoteIncoming + " && mkdir -p " + $remoteIncoming + "/en")

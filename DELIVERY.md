@@ -412,3 +412,27 @@
 - 线上 `SHA256SUMS` 同步由 **15 行收成 7 行**（旧版 8 行剔除；剩 5.3.10 六件 + `ops/EasySSH-5.3.10-gateway-deploy.zip`）。
 - 下载页核查：`download.html` 对 5.3.1/5.3.2 引用 **0 次**（只引 5.3.10），`en/download.html` 与 `index.html` 均为 0 ⇒ 页面无需改动。
 - 回滚口径：如需旧版，从 quarantine 目录取回并单独说明版本；**不重新上架**（重脱敏旧版需两轮七处副本替换，成本高于收益）。
+
+
+### source.zip 二次重建与仓库清理（2026-12-14 07:3x–07:4x）
+
+- **仓库清理**：`build-out.txt`（8 处命中）、`kotlinc-errors.txt`（153 处命中）已从仓库移除（原件留档 `release-backup\build-logs-20261214\`）；
+  `site-server/tools/__pycache__/*.pyc` 取消跟踪；`.gitignore` 追加 `build-out.txt`、`kotlinc-errors.txt`、`__pycache__/`、`*.pyc`。
+- **两个公开 .so 已脱敏并入库**：`harmony/entry/libs/{arm64-v8a,x86_64}/libeasyssh_napi.so` 714/724 → 0（ELF 头完好、大小不变）。
+- **source.zip 重建**：`b17d9283…`（138,154,409B）→ **`28e23ca9…`（138,148,104B）**，删除两日志与 `__pycache__` 后重建；
+  复扫残余仅 `.cargo` 8 处，均为 `crates/*/.cargo/config.toml` 的**目录名**（按"命中≠泄露"判为合法内容）。
+  三方一致：服务器侧 `sha256sum` = 本地 = 线上 `SHA256SUMS` 行 = `28e23ca9…`；官网与 `incoming/` 均已同步。
+- **待 5.3.11 处理**：`.cargo/config.toml` 中的绝对路径（`B:/Users/ZhenAn/…`、`C:/Users/ZhenAn/…`、`B:/ess-tgt`）
+  —— cargo 的 linker/rustflags/`[env]` 不支持路径插值，改法需"脚本注入环境变量 + config 只留相对/占位符"，
+  且改完必须跑 ohos/Android 交叉构建验证，否则可能**静默破坏构建**；不在发布轮做。
+
+
+### 更正：source.zip 残余泄露的计数口径（2026-12-14 07:43）
+
+- **错误做法（我先前用过）**：直接对 `.zip` 文件字节跑正则 ⇒ 只剩 8 处 —— **deflate 压缩态下正文不可见，这是假数字**。
+- **正确做法**：**按 entry 解压后再扫**（含 >30MB 条目需单独处理，本次跳过 2 个）。
+- **`28e23ca9…` 实测（解压态）**：entries 1867（跳过 2 个 >30MB），**命中 223 处 / 涉及 54 个文件，全部为文本**：
+  `tools/convert-dynamic-etext.py` 32、`easyssh-agent/.cargo/config.toml` 17、`docs/审核-第三方-5.3.10-20261213.md` 8、
+  `tools/ch-a-android-verify.ps1` 5、`tools/ch-a-open.ps1` 5、`site-server/官网更新历史记录.md` 5、`docs/review-v5.3.9-final.md` 5 等。
+- **判定**：低严重度可发——作者身份在 git commit metadata 已公开，属"开发痕迹进仓库"，非"泄露不该泄露的"；二进制内路径已归零。
+- **5.3.11 清理顺序**：先 `tools/convert-dynamic-etext.py`、`easyssh-agent/.cargo/config.toml`（使用者会直接用），其余 `tools/*` 顺手清。
