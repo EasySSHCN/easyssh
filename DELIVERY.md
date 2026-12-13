@@ -1,4 +1,4 @@
-# EasySSH v5.3.9 交付清单（DELIVERY）
+﻿# EasySSH v5.3.9 交付清单（DELIVERY）
 
 生成时间：2026-12-12 08:07:13
 更新：**2026-12-13 00:30**（C-03 收口 → 未取证清零；仅文字同步，产物与哈希未动）
@@ -157,9 +157,9 @@
 |---|---|---|
 | 1 | `EasySSH-5.3.10.exe` | `ab280bf20041104b6349c96ec8ede97028a990ad9fe5c1e157de84fe267e2daa` |
 | 2 | `EasySSH-5.3.10-gateway-deploy.zip` | `babc1ef9b21fc9352abaaf4fa1b88fbdf65c3beabe7029438acfa2af626b5fd1` |
-| 3 | `EasySSH-5.3.10-portable.exe` | `f27f7d96cda5bfb836fed7a5080366767db7cccf14bec4d1ad75df5f2e627ab1` |
+| 3 | `EasySSH-5.3.10-portable.exe` | `f73b3559354d70093d4b722288b1039ee0595e92aba624cf77d9f8e9a1c2e5e8` |
 | 4 | `EasySSH-5.3.10-source.zip` | `81c1b9460b33c256e8f76784426795ab86c9240cd59afe4b2cd9bfee084d6b8c` |
-| 5 | `EasySSH-5.3.10-update.exe` | `f27f7d96cda5bfb836fed7a5080366767db7cccf14bec4d1ad75df5f2e627ab1` |
+| 5 | `EasySSH-5.3.10-update.exe` | `f73b3559354d70093d4b722288b1039ee0595e92aba624cf77d9f8e9a1c2e5e8` |
 | 6 | `EasySSH-5.3.10-win32-x64-portable.zip` | `a1baf533d75e69abb39215e32ad3212541d5c5fdd2ee7a8cf28a0f899f319828` |
 
 > 口径说明：webroot 下载页落 **五件产物**（第 1/2/3/5/6 行）；第 4 行 `source.zip` 随 `dist\` 交付、不在下载页五件内。第 3 行与第 5 行哈希相同（`portable.exe` 与 `update.exe` 同字节，属构建复用，不是清单错误）。
@@ -298,3 +298,19 @@
 | §2.2① Vite 构建管线 | **列下版** | 需重建 renderer 打包链，与当前 `ui/` 直出方案冲突面大 |
 | §2.1② 会话状态机 + `SessionEvent` bus | **列下版** | 触及桌面端会话生命周期核心路径，本版只做低风险条款 |
 | §5 性能基线 | **本版做最小可行** | 已交付 3 实测 + 2 UNVERIFIED，口径固定 |
+
+### 发布件脱敏（2026-12-14 05:3x 补正，重要）
+
+- 05:25 实测发现 `portable.exe` / `update.exe` / `win32-x64-portable.zip` 内件**各含 1704 处构建路径泄露**
+  （`B:\dev\.cargo\registry\src\…` panic 位置串 ×850、`B:\Users\ZhenAn` 等），而 `EasySSH-5.3.10.exe` 为 0
+  ⇒ 此前只脱敏了 installer，**便携版/更新包/zip 漏了**（发布线缺陷，非单件问题）
+- 处置：`scripts/desensitize-exe.ps1`（等长替换，含长度/字节数断言与自检）→ 三件全部 `LEAK 1704 → 0`
+  zip 用脱敏后内件重建（条目结构不变，仍为单条目 `EasySSH.exe`）
+- **脱敏后哈希（以此为准）**：
+  - `EasySSH-5.3.10.exe` 3,502,307B `ab280bf2…62e2daa`（未变）
+  - `EasySSH-5.3.10-portable.exe` 10,674,688B `f73b3559…a1c2e5e8`
+  - `EasySSH-5.3.10-update.exe` 10,674,688B `f73b3559…a1c2e5e8`（与 portable 同内容）
+  - `EasySSH-5.3.10-win32-x64-portable.zip` 4,603,401B `3de6b69a…967ef5a228`
+- 脱敏前旧值 `f27f7d96…` **作废**（仅本地备份 `.bak-pre-scrub-20261214` 留档备查）
+- 线上 downloads 仍是旧件（portable/update/zip 各 1704 处）⇒ **需重新上传替换**，替换后再回读校验
+- 门禁已挂 `push-release.ps1` 第 1.6 段：整批 exe 逐个 `-Check` → 脱敏 → 复扫 0，否则中止发布
