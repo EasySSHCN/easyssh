@@ -373,3 +373,17 @@
 
 **已知未实现（5.3.11 亦不含，见各条目）**：trzsz Phase 3 实际传输、agent 转发通道（Phase 2）与 Pageant 数据源、§5 启动/首帧基线（需 CH-D）。
 **列 v5.4 的结构性项**：russh 0.5x 迁移 / Vite 构建管线 / 会话状态机重构（LEAD 2026-12-13 裁定），以及 §1.1① tmux attach。
+
+
+### 源码获取（裁 A，2026-12-14 06:3x 定稿）
+
+1. **源码获取**：`https://gitee.com/easyssh/EasySSH/repository/archive/refs/tags/v5.3.10.zip`（实测 200 / 138,741,089B）；
+   等价入口 `.../repository/archive/v5.3.10.zip`（200 / 138,701,509B）；GitHub 侧 `https://codeload.github.com/EasySSHCN/easyssh/zip/refs/tags/v5.3.10`（200 / 38,617,618B）。
+2. **说明**：Gitee Release 的源码包槽位为**空**（附件集变动后平台未重生成，`releases/download/.../v5.3.10.zip` 实测 404），
+   **源码本身完整可得**；Gitee 附件 API 单文件上限 100MB，132–138MB 源码包**不可通过 API 回传**，故不占附件。
+
+### 判据补充：命中 ≠ 泄露（2026-12-14）
+
+- `v5.3.10.zip` 内 8 处 `.cargo` 命中是**源码树里的目录名**（`crates/easyssh-ohos/.cargo/config.toml` 等），**不是构建路径泄露**；
+- 包内二进制仅 `harmony/test-ppk/puttygen.exe`（1,011,856B，PuTTY 官方夹具），六类双编码扫描全 0；
+- **两个方向都要判**：`0 命中 ≠ 不存在`（搜法/范围）与 `命中 ≠ 泄露`（语义），只判一个方向必误判。
