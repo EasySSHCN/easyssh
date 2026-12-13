@@ -314,3 +314,39 @@
 - 脱敏前旧值 `f27f7d96…` **作废**（仅本地备份 `.bak-pre-scrub-20261214` 留档备查）
 - 线上 downloads 仍是旧件（portable/update/zip 各 1704 处）⇒ **需重新上传替换**，替换后再回读校验
 - 门禁已挂 `push-release.ps1` 第 1.6 段：整批 exe 逐个 `-Check` → 脱敏 → 复扫 0，否则中止发布
+
+### 版本号 / tag / 构建基线对应关系（2026-12-14 06:0x 定稿，官方口径）
+
+**一句话**：`5.3.10` = 发布基线代码（构建于 2026-12-13 11:28:29，工作树对应 `68f7103` 的树）的**脱敏重发**；今晚 10 个 feature 提交**不在产物里**，归下一版 `5.3.11`。
+
+| 项 | 值 | 依据 |
+|---|---|---|
+| 产物构建时刻 | **2026-12-13 11:28:29** | `EasySSH-5.3.10-portable.exe` PE `TimeDateStamp=0x6B1E10DD`（脱敏前后相同） |
+| installer 的 PE 时间戳 | 2024-03-31 | **NSIS 存根固定值，不代表构建时刻**（勿误读） |
+| 构建时工作树 | `68f7103` 的树 `c40a94a0…` | 重建记录：`0329816` tree = `68f7103` tree = `c40a94a0…` |
+| Gitee tag `v5.3.10` | annotated `84a7ae0` → **`0354d8f`**（tree `3613968c…` = 基线 + docs 记录） | `git ls-remote` |
+| GitHub tag `v5.3.10` | **`7624a12`**（删库重建后的根提交） | API `git/refs/tags` |
+| 两台主机 tag sha | **必然不同**，因为 GitHub 是删库重建的独立根，其树含重建当时的完整工作树 | ⇒ **跨仓比对只比 tree 或内容，不比 tag sha** |
+| 开发前沿 tag | **`v5.3.11-dev`**：Gitee `b50c9c4`（annotated `6604ee4`）/ GitHub `2761dd1` | tag message 写明“含 §1.1②/§1.1③/§1.2③/§3.2①/§3.3④/§4.3①/settings 秘密字段/OSC 防护/import_ssh_config；**未构建产物**” |
+
+**产物副本清单（同一版本共 6 处，任何一处脏用户就可能下到脏件）**
+
+| # | 位置 | 状态（2026-12-14 06:0x） |
+|---|---|---|
+| ① | 官网 `/www/wwwroot/easyssh.cn/downloads/` | 已换（portable/update `f73b3559…`、zip `3de6b69a…`、installer 未动） |
+| ② | 发布链 `/opt/dsh/workspace/incoming/v5.3.10/` | 已换（同名三件） |
+| ③ | Gitee Release `1447535` | 已换（旧 3 附件删除、新 3 附件上传，回读泄露 0） |
+| ④ | GitHub Release `480429306` | 已换（旧 3 asset 删除、新 3 上传，回读泄露 0） |
+| ⑤ | 在线升级载荷 `EasySSH-5.3.10-update.exe.enc` | 已重生成（`0be9f1f6…`）并重封 `api/update/check` |
+| ⑥ | Gitee 自动源码包 `v5.3.10.zip` / `.tar.gz` | **当前 404**（附件集变更后未恢复；API 单文件上限 100MB，132MB 无法回传） |
+
+
+### 源码包槽位说明（2026-12-14 06:08 更正）
+
+- Gitee Release 附件位上的 `v5.3.10.zip` / `.tar.gz` **当前不存在**（GET 实测 404，非 HEAD 拒绝、非 API 限制）
+- **源码仍可取**（平台按 tag 自动归档，与本仓无关）：
+  `https://gitee.com/easyssh/EasySSH/repository/archive/v5.3.10.zip`（200, 138,701,509B）
+  `https://gitee.com/easyssh/EasySSH/repository/archive/refs/tags/v5.3.10.zip`（200, 138,741,089B）
+- **不要用 API 回传 132MB 源码包**：Gitee 附件 API 单文件上限 100MB（实测 `400 文件大小已超出限制：100 MB`）
+- **源码包不需要脱敏**：本地留存包内二进制条目仅 `harmony/test-ppk/puttygen.exe`（1,011,856B，PuTTY 官方夹具），
+  六类扫描全 0；包内 `.cargo` 命中是**目录名** `crates/easyssh-ohos/.cargo/config.toml` 等，不是构建路径泄露
