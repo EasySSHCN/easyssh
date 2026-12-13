@@ -402,3 +402,13 @@
   **不能推出"该 installer 不可解包"**；正确表述是
   **`UNVERIFIED(本机 7zr/7za 未含可用 NSIS 解码器；未做完整 7-Zip 复核)`**。
   下一个人若要复核，应使用**完整 7-Zip（7z.exe + 7z.dll）**，而不是 7zr/7za。
+
+
+### 旧版下架记录（2026-12-14 07:17 起，LEAD 批）
+
+- **5.3.1 / 5.3.2 全套 8 件**（各 4 件：installer / portable / update / zip）因内含构建机路径（实测 5.3.2-portable 1716 处：
+  `B:\dev` 854 + `.cargo` 854 + 四类各 1），**自 2026-12-14 起不再公开提供**；
+  原文件移入 `/www/wwwroot/easyssh.cn/downloads-quarantine-20261214/`（未删，附 `QUARANTINE-LIST.txt` 含 8 件 sha256），线上回读 **全部 404**。
+- 线上 `SHA256SUMS` 同步由 **15 行收成 7 行**（旧版 8 行剔除；剩 5.3.10 六件 + `ops/EasySSH-5.3.10-gateway-deploy.zip`）。
+- 下载页核查：`download.html` 对 5.3.1/5.3.2 引用 **0 次**（只引 5.3.10），`en/download.html` 与 `index.html` 均为 0 ⇒ 页面无需改动。
+- 回滚口径：如需旧版，从 quarantine 目录取回并单独说明版本；**不重新上架**（重脱敏旧版需两轮七处副本替换，成本高于收益）。

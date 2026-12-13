@@ -109,3 +109,9 @@ docs/it-v535/logcat-live.err
 tools/ftproot/big100.bin
 dist/
 target/
+
+# 构建日志与 Python 缓存（2026-12-14：含构建机路径/可由构建再生）
+build-out.txt
+kotlinc-errors.txt
+__pycache__/
+*.pyc
