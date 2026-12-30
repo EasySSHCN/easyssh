@@ -1,0 +1,15 @@
+﻿# CH-B OTA 真机验证（2026-12-20，窗口 08:39:39 起；LEAD 08:43 指令立即收尾）
+- 锁屏预检: PASS（未锁屏；step0-dumplayout.json 273,142B，无 LockIcon_Text_lock/ScreenLock）
+- power-shell setmode 原值: 不可读（命令仅打印 usage）；设 602 成功；收尾已设 600
+- HAP: entry-default-signed.hap 18,606,443B sha256=a5ad82b52271d3fb89aecbfafb013ee84bee13a69ed56f8e346694acbad28c9e（核对一致）→ hdc install -r 成功
+- bm dump: versionName 5.4.1 / versionCode 5040100 / debug=true
+- 步骤2 启动: aa start EntryAbility 成功；首次启动出现应用启动锁(PIN)，bm clean -d 清数据后正常进入
+- 步骤3 OTA 区（我的→OTA 服务；我的→关于）:
+  - 官方源文本 https://easyssh.cn/ota/mobile/manifest.json 存在（我的页与 OTA 服务页均有）PASS
+  - 「官方更新源（固定，不可编辑）」PASS；OTA 页无 TextInput/无保存按钮 PASS；捕获布局中无 hdc install 指引 PASS
+  - Beta 渠道开关存在 Toggle checkable=true checked=false PASS（切换验证 NOT_RUN）
+  - 自动检查四档：每次启动 / 每天 ●（选中）/ 每周 / 关闭 均存在 PASS（切换与持久化 NOT_RUN）
+- 步骤4 点击「检查更新」: NOT_RUN（收尾指令前未执行）
+- 步骤5 冷启自动检查(≥10s): NOT_RUN
+- 步骤6 前往官网下载: NOT_RUN（检查更新前 OTA 页仅见「检查更新」按钮，未见官网下载按钮）
+- 收尾: aa force-stop OK；uitest uiInput keyEvent Home OK(No Error)；bm clean -c -d OK + 单独 bm clean -d / -c OK；setmode 600 成功；设备 /data/local/tmp/layout_*.json 已删除（含旧临时 dump）；ps 无 cn.easyssh 进程；aa dump 显示 launcher；HAP 保留安装（5.4.1/5040100）；当前无测试进程运行。

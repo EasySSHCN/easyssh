@@ -1,0 +1,7 @@
+﻿time: 2026-12-20 09:28:46 +08:00
+front: com.huawei.appmarket/com.huawei.appgallery.systeminstalldistservice.riskcheck.ui.activity.InstallDistActivity
+ui: "安装成功" | "建议开启增强防护 / 保护您的隐私、财产安全。了解更多 / 开启" (NOT clicked)
+package: versionName=5.4.1 versionCode=5040100 lastUpdateTime=2026-12-20 09:28:30
+appops REQUEST_INSTALL_PACKAGES: allow
+padding/device: online, Awake, unlocked
+evidence: step6-ui-13-post.xml, step6-ui-13-post.png

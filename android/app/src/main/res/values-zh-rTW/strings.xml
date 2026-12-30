@@ -333,6 +333,26 @@
     <string name="ota_err_hash">安裝包校驗失敗（已丟棄下載檔案）</string>
     <string name="ota_err_io">本機讀寫失敗</string>
     <string name="ota_err_unknown">更新失敗</string>
+    <!-- ——— 統一 mobile 清單 OTA：固定官方來源 / 自動檢查 / beta 通道 / 失敗重試 / 官網手動下載 ——— -->
+    <string name="me_ota_official_source">官方更新來源：%1$s</string>
+    <string name="me_ota_auto_check_title">自動檢查更新</string>
+    <string name="me_ota_auto_check_desc">依所選頻率在啟動時自動檢查更新（預設每天）。</string>
+    <string name="me_ota_auto_startup">每次啟動</string>
+    <string name="me_ota_auto_daily">每天</string>
+    <string name="me_ota_auto_weekly">每週</string>
+    <string name="me_ota_auto_off">關閉</string>
+    <string name="me_ota_beta_channel">Beta 通道</string>
+    <string name="me_ota_beta_channel_desc">開啟後可收到測試版更新（預設穩定版）。</string>
+    <string name="me_ota_rollout_excluded">目前版本未在灰度範圍</string>
+    <string name="me_ota_latest">已是最新版本 v%1$s</string>
+    <string name="me_ota_retry">重試</string>
+    <string name="me_ota_manual_download">官網手動下載</string>
+    <string name="me_ota_manual_download_fail">找不到可用的瀏覽器，請手動前往 %1$s</string>
+    <!-- ——— 啟動後延遲自動檢查：全域「發現新版本」提示對話框 ——— -->
+    <string name="me_ota_notice_title">發現新版本 v%1$s</string>
+    <string name="me_ota_notice_view">查看更新</string>
+    <string name="me_ota_notice_later">稍後</string>
+    <string name="me_ota_notice_size">安裝包 %1$s</string>
     <!-- C-01 / C-02：傳輸佇列排隊態 + 主密碼（與桌面同源） -->
     <string name="queue_state_queued">排隊中</string>
     <string name="me_masterpw_section">主密碼（與桌面同源）</string>

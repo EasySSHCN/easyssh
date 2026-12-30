@@ -14,7 +14,7 @@
 > **v5.1.2 追加(2026-11-11 下午)**:后台登录图形验证码、邮箱找回密码、管理员邮箱绑定(带邮箱验证)已部署并验证。
 > - 新增 `site/api/captcha/img.php`(GD 生成,服务端一次性消费,10 分钟过期,登录强制校验)
 > - `admin.php` 新增动作:profile / setemail_request / setemail_confirm(登录态)、forgot_request / forgot_reset(未登录,统一响应防枚举)
-> - keys.php 新增 `admin_email`(初始为空,**首次使用需登录后台 → 📧 邮箱设置 绑定**)与 `mail`(邮件通道,gz.trae.show mail-api,Bearer key)
+> - keys.php 新增 `admin_email`(初始为空,**首次使用需登录后台 → 📧 邮箱设置 绑定**)与 `mail`(邮件通道,MAILAPI_ENDPOINT,Bearer key；端点已按脱敏纪律占位，真值见服务器配置)
 > - 验证码统一存 `data/verify-codes.json`:6 位数字、15 分钟有效、60 秒重发间隔、每小时最多 5 条、错 5 次作废、一次性消费
 > - 服务器端邮件通道已实测可发送(fb_mail_send → ad@6xm.net 自测通过)
 > - **待用户完成**:用管理员账号登录 admin.html → 邮箱设置 → 绑定真实邮箱(之后找回密码功能才可用)

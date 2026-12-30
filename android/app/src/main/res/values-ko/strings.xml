@@ -327,6 +327,26 @@
     <string name="ota_err_hash">설치 패키지 검증 실패 (다운로드 파일 폐기)</string>
     <string name="ota_err_io">로컬 읽기/쓰기 실패</string>
     <string name="ota_err_unknown">업데이트 실패</string>
+    <!-- ——— 통합 mobile 매니페스트 OTA: 고정 공식 소스 / 자동 확인 / 베타 채널 / 재시도 / 웹사이트 수동 다운로드 ——— -->
+    <string name="me_ota_official_source">공식 업데이트 소스: %1$s</string>
+    <string name="me_ota_auto_check_title">자동 업데이트 확인</string>
+    <string name="me_ota_auto_check_desc">선택한 주기로 시작 시 자동으로 업데이트를 확인합니다(기본: 매일).</string>
+    <string name="me_ota_auto_startup">매번 시작</string>
+    <string name="me_ota_auto_daily">매일</string>
+    <string name="me_ota_auto_weekly">매주</string>
+    <string name="me_ota_auto_off">끄기</string>
+    <string name="me_ota_beta_channel">베타 채널</string>
+    <string name="me_ota_beta_channel_desc">켜면 베타 업데이트를 받을 수 있습니다(기본: 안정 버전).</string>
+    <string name="me_ota_rollout_excluded">현재 버전은 점진적 배포 범위에 없습니다</string>
+    <string name="me_ota_latest">최신 버전입니다 v%1$s</string>
+    <string name="me_ota_retry">다시 시도</string>
+    <string name="me_ota_manual_download">공식 웹사이트에서 다운로드</string>
+    <string name="me_ota_manual_download_fail">사용 가능한 브라우저를 찾지 못했습니다. %1$s을(를) 직접 방문하세요</string>
+    <!-- ——— 시작 후 지연 자동 확인: 전역 "새 버전 발견" 안내 대화상자 ——— -->
+    <string name="me_ota_notice_title">새 버전 v%1$s 발견</string>
+    <string name="me_ota_notice_view">업데이트 보기</string>
+    <string name="me_ota_notice_later">나중에</string>
+    <string name="me_ota_notice_size">설치 패키지 %1$s</string>
     <!-- C-01 / C-02: 전송 대기열 대기 상태 + 마스터 비밀번호 (데스크톱 동일 체계) -->
     <string name="queue_state_queued">대기 중</string>
     <string name="me_masterpw_section">마스터 비밀번호 (데스크톱 동일 체계)</string>

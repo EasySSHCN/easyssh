@@ -285,3 +285,48 @@ pub async fn ota_download(
         .await
         .map_err(|e| SshError::Ssh { msg: e })
 }
+
+/// 统一 mobile 清单检查（`easymobile-ota-v1` + 分离 `.sig` 原始字节验签）。
+///
+/// 参数：`manifest_url`、当前版本名/versionCode、`install_id`（仅用于灰度分桶，不回传）、
+/// `channel`（`stable`/`beta`）、`supported_abis_csv`（按偏好顺序逗号分隔）、设备 `min_sdk`。
+/// 成功返回 JSON（`updateAvailable:true` 或 `updateAvailable:false` / `rolloutExcluded:true`）；
+/// 错误前缀：`OTA_ARG` / `OTA_PUBKEY` / `OTA_NET` / `OTA_FORMAT` / `OTA_SIG` / `OTA_VERSION`。
+/// 同版/旧版与灰度排除均为成功返回，不抛 `OTA_VERSION`。
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn ota_check_mobile(
+    manifest_url: String,
+    current_version: String,
+    current_version_code: i64,
+    install_id: String,
+    channel: String,
+    supported_abis_csv: String,
+    min_sdk: u32,
+) -> Result<String, SshError> {
+    ota::check_mobile(
+        manifest_url,
+        current_version,
+        current_version_code,
+        install_id,
+        channel,
+        supported_abis_csv,
+        min_sdk,
+    )
+    .await
+    .map_err(|e| SshError::Ssh { msg: e })
+}
+
+/// 统一 mobile 下载：在旧 `ota_download` 流程上强制校验清单 `size`
+/// （Content-Length / 实际字节数 / 最终文件长度必须等于 `size`；不匹配删除临时与最终文件并返回 `OTA_HASH|`）。
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn ota_download_mobile(
+    apk_url: String,
+    sha256: String,
+    size: i64,
+    dest_dir: String,
+    on_progress: Box<dyn OtaProgressCallback>,
+) -> Result<String, SshError> {
+    ota::download_to_with_size(apk_url, sha256, size, dest_dir, on_progress)
+        .await
+        .map_err(|e| SshError::Ssh { msg: e })
+}

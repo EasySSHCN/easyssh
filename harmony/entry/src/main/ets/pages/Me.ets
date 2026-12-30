@@ -10,8 +10,9 @@
  *         新敲门卡的默认值源）、备份与同步（WebDAV 地址/账号/推拉/最近同步，E4）
  * - 外观与语言：主题暗/浅（调 AppTheme，签名假设见 TODO）、终端皮肤五选（同 Windows）、
  *         字号步进；四语单选（zh-CN/zh-TW/en/ko，立即生效待 i18n setLang 集成）
- * - 升级/反馈/关于：版本（bridgeMod.version() 实读）、检查更新（OTA 自建通道：清单
- *   Ed25519 验签 + HAP 下载 SHA256 校验 + hdc 安装指引，YG 2026-12-10 拍板）、反馈（TODO）
+ * - 升级/反馈/关于：版本（bridgeMod.version() 实读）、检查更新（统一 mobile 清单
+ *   `easymobile-ota-v1` 原始字节 Ed25519 验签 → 提示新版本 → 跳官网由系统确认侧载；
+ *   不展示/复制命令行安装指引，应用内不下载 HAP）、反馈（TODO）
  *
  * 数据面：preferences 文件 mobile_me（键 me.*）+ securestore（meKey.<id> / me.dav.pass）
  * + 网关数据复用 gateway_cfg 文件（gw.* 键，与 ConfigPage 完全同源）。
@@ -20,8 +21,12 @@
 import bridgeMod from 'libeasyssh_napi.so';
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { common, bundleManager } from '@kit.AbilityKit';
-import { pasteboard } from '@kit.BasicServicesKit';
+import { common } from '@kit.AbilityKit';
+import {
+  OTA_AUTO_POLICIES, OTA_DOWNLOAD_PAGE, OTA_MANIFEST_DEFAULT,
+  otaGetApiVersion, otaGetAutoPolicy, otaGetChannel, otaGetCurrentVersion,
+  otaGetInstallId, otaSetAutoPolicy, otaSetChannel, otaSetLastCheckAt
+} from '../common/otaAuto';
 import { t, tf, setLang } from '../common/i18n';
 import { setSecure, getSecure, deleteSecure } from '../common/securestore';
 import { GatewayApi } from '../gateway/GatewayApi';
@@ -33,8 +38,7 @@ const PREF_ME: string = 'mobile_me';
 const PREF_GW: string = 'gateway_cfg'; // 与 ConfigPage/TerminalPage/GatewayBridge 同一文件
 const TERM_SKINS: string[] = ['dracula', 'pure', 'solar', 'light', 'matrix'];
 const LANG_CODES: string[] = ['zh-CN', 'zh-TW', 'en', 'ko'];
-/** OTA 清单默认地址（自建 OTA 通道，与安卓 /ota/android/ 分开；由 scripts/harmony-ota-publish.ps1 发布） */
-const OTA_MANIFEST_DEFAULT: string = 'https://easyssh.cn/ota/harmony/manifest.json';
+/* OTA 常量/偏好键/共享逻辑见 common/otaAuto.ets（Me 手动检查与 Index 自动检查共用） */
 
 /* ---------- 本页词条（集成收口：词典已并入 common/i18n.ets mobile 段，走全局 t() 回落链） ---------- */
 
@@ -94,20 +98,29 @@ interface SpaDefaults {
   encrypt: boolean;
 }
 
-/** otaCheck() 返回 JSON 的结构（与 crates/easyssh-ohos/src/ota.rs 逐键对应） */
-interface OtaInfo {
+/** otaCheckMobile() 返回 JSON 的结构（与 crates/easyssh-ohos/src/ota.rs 逐键对应） */
+interface OtaMobileInfo {
+  ok?: boolean;
   updateAvailable: boolean;
-  currentVersion: string;
-  currentVersionCode: number;
-  version: string;
-  versionCode: number;
-  url: string;
-  sha256: string;
-  notes: string;
-  releaseDate: string;
-  size: number;
-  filename: string;
-  pubkeyFingerprint: string;
+  rolloutExcluded?: boolean;
+  reason?: string;
+  currentVersion?: string;
+  currentVersionCode?: number;
+  signatureVerified?: boolean;
+  pubkeyFingerprint?: string;
+  fetchedAt?: number;
+  version?: string;
+  versionCode?: number;
+  url?: string;
+  sha256?: string;
+  size?: number;
+  abi?: string;
+  api?: number;
+  channel?: string;
+  minVersion?: string;
+  notes?: string;
+  publishedAt?: string;
+  rolloutPercent?: number;
 }
 
 function fmtTime2(ms: number): string {
@@ -186,22 +199,17 @@ export struct MePage {
   // 关于
   @State versionText: string = '';
   @State checking: boolean = false;
-  // OTA（自建 OTA 兼容：清单验签 → 下载 → hdc 安装指引）
-  @State otaUrl: string = OTA_MANIFEST_DEFAULT;
-  @State otaPubkey: string = '';
+  // OTA（统一 mobile 清单：验签 → 提示新版本 → 跳官网由系统确认侧载；官方源固定不可编辑）
+  // 后续接入 AppGallery updateManager 时，仅需在已上架/签名一致的条件下替换检查与提示路径，
+  // 不改变本页的清单验签与版本判定（当前不引入任何未上架的 updateManager API）。
+  @State otaChannel: string = 'stable';
+  @State otaAutoPolicy: string = 'daily';
   @State otaDialogOpen: boolean = false;
   @State otaVersion: string = '';
+  @State otaVersionCode: number = 0;
   @State otaNotes: string = '';
-  @State otaReleaseDate: string = '';
+  @State otaPublishedAt: string = '';
   @State otaSize: number = 0;
-  @State otaDlUrl: string = '';
-  @State otaDlSha: string = '';
-  @State otaDlName: string = '';
-  @State otaBusy: boolean = false;
-  @State otaPct: number = 0;
-  @State otaPath: string = '';
-  @State otaGuideOpen: boolean = false;
-  @State otaCmd: string = '';
 
   aboutToAppear(): void {
     this.loadAll();
@@ -247,8 +255,9 @@ export struct MePage {
       this.termSkin = `${p.getSync('me.termSkin', 'dracula')}`;
       this.fontSize = Number(p.getSync('me.fontSize', 14));
       this.langCode = `${p.getSync('me.lang', 'zh-CN')}`;
-      this.otaUrl = `${p.getSync('me.ota.url', OTA_MANIFEST_DEFAULT)}`;
-      this.otaPubkey = `${p.getSync('me.ota.pubkey', '')}`;
+      // 官方源固定为 OTA_MANIFEST_DEFAULT；旧的清单地址/联调公钥设置不再读取/生效
+      this.otaChannel = otaGetChannel(p);
+      this.otaAutoPolicy = otaGetAutoPolicy(p);
       const keysRaw = `${p.getSync('me.keys', '[]')}`;
       try {
         const arr = JSON.parse(keysRaw) as MeKey[];
@@ -1180,144 +1189,146 @@ export struct MePage {
     this.showToast(this.langLabel(code));
   }
 
-  /* ---------- OTA（自建 OTA 兼容：manifest 验签 → HAP 下载 → 安装指引） ----------
-   * 链路（Rust 侧见 crates/easyssh-ohos/src/ota.rs）：
-   *   1) otaCheck(manifestUrl, versionName, versionCode, pubkey?) → 拉 manifest、
-   *      Ed25519 验签（内嵌公钥占位期可传第 4 参自测）、比对本机版本；
-   *   2) otaDownload(url, sha256, filename, filesDir, onProgress) → 下载到 filesDir/ota/
-   *      并做 SHA256 校验（失败清理）；
-   *   3) 本页只负责展示与「安装指引」文案（hdc install 命令可复制）。
-   * 应用市场上架后改为市场更新（界面文案已注明，OTA 面板仍保留给测试通道）。
-   * manifest 字段与安卓 ad-ota 逐字段同构：{version,versionCode,url,sha256,notes,
-   * releaseDate,signature}。 */
+  /* ---------- OTA（统一 mobile 清单：验签 → 提示新版本 → 跳官网由系统确认侧载） ----------
+   * 链路（Rust 侧见 crates/easyssh-ohos/src/ota.rs::ota_check_mobile）：
+   *   1) otaCheckMobile(manifestUrl, versionName, versionCode, installId, channel, apiVersion)
+   *      → GET manifest.json + manifest.json.sig（≤512KB / ≤4KB），先验签原始字节再解析；
+   *   2) 本页仅在验签通过（signatureVerified:true）后弹出新版本提示（版本/说明/大小）；
+   *   3) 主按钮打开官网下载页（ctx.openLink），由系统浏览器/用户经系统确认侧载；
+   *      应用内不下载 HAP、不展示/复制命令行安装指引，也不尝试调用系统安装器。
+   * 预留：AppGallery 上架且签名一致后，可在已上架条件下改走 updateManager 检查/弹窗；
+   * 当前未引入 updateManager 相关 API（上架延后，见 docs/六项目手机端OTA方案-20261219.md §6）。
+   * 清单默认源固定 OTA_MANIFEST_DEFAULT（官方源）；用户仅可选择 stable/beta 渠道。 */
 
   /** 本机 versionName（bundleManager 实读；失败回落到 bridgeMod.version() 文本） */
   private appVersionName(): string {
-    try {
-      const info = bundleManager.getBundleInfoForSelfSync(
-        bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-      return `${info.versionName}`;
-    } catch (e) {
-      hilog.warn(0, TAG, 'bundle versionName fail: %{public}s', (e as Error).message);
-    }
-    return this.versionText;
+    const info = otaGetCurrentVersion();
+    return info.version.length > 0 ? info.version : this.versionText;
   }
 
   /** 本机 versionCode（失败返回 0 = Rust 侧退回 versionName 点分比较） */
   private appVersionCode(): number {
+    return otaGetCurrentVersion().code;
+  }
+
+  /** 灰度安装标识：首次用 util.generateRandomUUID 生成并持久化于 mePrefs（不上报、不打印） */
+  private otaInstallId(): string {
     try {
-      const info = bundleManager.getBundleInfoForSelfSync(
-        bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-      return Number(info.versionCode);
+      return otaGetInstallId(this.mePrefs());
     } catch (e) {
-      return 0;
+      hilog.warn(0, TAG, 'ota installId fail: %{public}s', (e as Error).message);
+      return '';
     }
   }
 
-  private otaSave(): void {
-    const url = this.otaUrl.trim();
-    if (url.length === 0) {
-      this.showToast(mt('mobile.me.invalid'));
-      return;
-    }
+  /** 设备 API 级别：系统 deviceInfo.sdkApiVersion（非硬编码）；异常时返回 0（保守：无匹配） */
+  private otaApiVersion(): number {
+    return otaGetApiVersion();
+  }
+
+  /** Beta 渠道开关：持久化到 mePrefs（'beta' / 'stable'），默认 stable */
+  private setOtaChannel(betaOn: boolean): void {
+    const ch = betaOn ? 'beta' : 'stable';
+    this.otaChannel = ch;
     try {
-      const p = this.mePrefs();
-      p.putSync('me.ota.url', url);
-      p.putSync('me.ota.pubkey', this.otaPubkey.trim());
-      p.flush();
-      this.otaUrl = url;
+      otaSetChannel(this.mePrefs(), ch);
     } catch (e) {
-      this.showToast(`${mt('mobile.me.invalid')}: ${(e as Error).message}`);
+      hilog.warn(0, TAG, 'ota channel save fail: %{public}s', (e as Error).message);
+    }
+  }
+
+  /** 自动检查频率：startup / daily / weekly / off（持久化到 mePrefs，默认 daily） */
+  private setOtaAutoPolicy(policy: string): void {
+    if (policy !== 'startup' && policy !== 'daily' && policy !== 'weekly' && policy !== 'off') {
       return;
     }
-    this.showToast(mt('mobile.me.otaSaved'));
+    this.otaAutoPolicy = policy;
+    try {
+      otaSetAutoPolicy(this.mePrefs(), policy);
+    } catch (e) {
+      hilog.warn(0, TAG, 'ota autoPolicy save fail: %{public}s', (e as Error).message);
+    }
+  }
+
+  /** 成功检查后写 lastCheckAt（失败路径不调用；供启动自动检查节流） */
+  private markOtaChecked(): void {
+    try {
+      otaSetLastCheckAt(this.mePrefs(), Date.now());
+    } catch (e) {
+      hilog.warn(0, TAG, 'ota lastCheckAt save fail: %{public}s', (e as Error).message);
+    }
+  }
+
+  private otaPolicyLabel(policy: string): string {
+    if (policy === 'startup') {
+      return mt('mobile.me.otaAutoStartup');
+    }
+    if (policy === 'weekly') {
+      return mt('mobile.me.otaAutoWeekly');
+    }
+    if (policy === 'off') {
+      return mt('mobile.me.otaAutoOff');
+    }
+    return mt('mobile.me.otaAutoDaily');
+  }
+
+  /** 打开官网下载页（系统浏览器/系统确认侧载）；不展示命令行安装指引、不在应用内下载 HAP */
+  private otaOpenOfficialDownload(): void {
+    this.otaDialogOpen = false;
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      ctx.openLink(OTA_DOWNLOAD_PAGE).catch(() => {
+        this.showToast(mt('mobile.me.otaOpenFailed'));
+      });
+    } catch (e) {
+      this.showToast(`${mt('mobile.me.otaOpenFailed')}: ${(e as Error).message}`);
+    }
   }
 
   private async checkUpdate(): Promise<void> {
     if (this.checking) {
       return;
     }
-    const url = this.otaUrl.trim();
-    if (url.length === 0) {
-      this.showToast(mt('mobile.me.invalid'));
-      return;
-    }
     this.checking = true;
     try {
       const curVer = this.appVersionName();
       const curCode = this.appVersionCode();
-      const pk = this.otaPubkey.trim();
-      const raw: string = await bridgeMod.otaCheck(url, curVer, curCode,
-        pk.length > 0 ? pk : undefined);
-      const info = JSON.parse(raw) as OtaInfo;
-      if (!info.updateAvailable) {
-        // Rust 侧已在验签后做版本单调校验：清单版本不高于本机 → 抛 OTA_VERSION 错误（走下面 catch），
-        // 所以正常路径恒为 updateAvailable=true；此分支仅兜底旧 so / 异常回包。
-        this.showToast(tf('mobile.me.otaUpToDate', [info.currentVersion]));
-        this.checking = false;
+      const installId = this.otaInstallId();
+      const channel = this.otaChannel === 'beta' ? 'beta' : 'stable';
+      const apiVer = this.otaApiVersion();
+      // 固定官方源；旧 Rust otaCheck（扁平 manifest）不再由 UI 调用
+      const raw: string = await bridgeMod.otaCheckMobile(
+        OTA_MANIFEST_DEFAULT, curVer, curCode, installId, channel, apiVer);
+      const info = JSON.parse(raw) as OtaMobileInfo;
+      // 验签标记必须显式为 true；否则绝不显示“已是最新”
+      if (info.signatureVerified !== true) {
+        this.showToast(mt('mobile.me.otaVerifyFailed'));
         return;
       }
-      this.otaVersion = info.version;
-      this.otaNotes = info.notes;
-      this.otaReleaseDate = info.releaseDate;
-      this.otaSize = Number(info.size);
-      this.otaDlUrl = info.url;
-      this.otaDlSha = info.sha256;
-      this.otaDlName = info.filename;
-      this.otaPct = 0;
+      // 成功检查（含已是最新/灰度未命中/发现更新）：写 lastCheckAt 供自动检查节流
+      this.markOtaChecked();
+      if (!info.updateAvailable) {
+        if (info.rolloutExcluded === true) {
+          this.showToast(mt('mobile.me.otaRolloutExcluded'));
+        } else {
+          const shownCur = info.currentVersion ? info.currentVersion : curVer;
+          this.showToast(tf('mobile.me.otaUpToDate', [shownCur]));
+        }
+        return;
+      }
+      const vc = Number(info.versionCode);
+      const sz = Number(info.size);
+      this.otaVersion = info.version ? info.version : '';
+      this.otaVersionCode = Number.isFinite(vc) ? vc : 0;
+      this.otaNotes = info.notes ? info.notes : '';
+      this.otaPublishedAt = info.publishedAt ? info.publishedAt : '';
+      this.otaSize = Number.isFinite(sz) ? sz : 0;
       this.otaDialogOpen = true;
     } catch (e) {
-      // 错误文本形如 "OTA_VERIFY|…" / "OTA_NET|…" / "OTA_ARG|…"，前缀即分类
+      // 错误文本形如 "OTA_SIG|…" / "OTA_NET|…" / "OTA_FORMAT|…" / "OTA_VERSION|…"
       this.showToast(`${mt('mobile.me.checkUpdate')}: ${(e as Error).message}`);
-    }
-    this.checking = false;
-  }
-
-  /** 下载（进度经 NAPI TSFN "p:<bytes>:<total>" 回调）→ 成功后弹安装指引 */
-  private async otaDownload(): Promise<void> {
-    if (this.otaBusy) {
-      return;
-    }
-    this.otaBusy = true;
-    this.otaPct = 0;
-    try {
-      const ctx = getContext(this) as common.UIAbilityContext;
-      const path: string = await bridgeMod.otaDownload(this.otaDlUrl, this.otaDlSha,
-        this.otaDlName, ctx.filesDir, (err: Error | null, msg: string) => {
-          if (err !== null) {
-            return;
-          }
-          const parts: string[] = msg.split(':');
-          if (parts.length === 3 && parts[0] === 'p') {
-            const got = Number(parts[1]);
-            const total = Number(parts[2]);
-            if (total > 0) {
-              this.otaPct = Math.max(0, Math.min(100, Math.floor(got * 100 / total)));
-            }
-          }
-        });
-      this.otaPath = path;
-      this.otaCmd = `hdc install -r "${path}"`;
-      this.otaDialogOpen = false;
-      this.otaGuideOpen = true;
-      this.showToast(mt('mobile.me.otaDlDone'));
-    } catch (e) {
-      this.showToast(`${mt('mobile.me.otaDownload')}: ${(e as Error).message}`);
-    }
-    this.otaBusy = false;
-  }
-
-  private otaCopyCmd(): void {
-    try {
-      const pb = pasteboard.getSystemPasteboard();
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.otaCmd);
-      pb.setData(data).then(() => {
-        this.showToast(mt('mobile.me.otaCopied'));
-      }).catch((e: Error) => {
-        this.showToast(`${mt('mobile.me.invalid')}: ${e.message}`);
-      });
-    } catch (e) {
-      this.showToast(`${mt('mobile.me.invalid')}: ${(e as Error).message}`);
+    } finally {
+      this.checking = false;
     }
   }
 
@@ -1418,14 +1429,9 @@ export struct MePage {
         this.conflictDialog()
       }
 
-      // OTA：新版本对话框（版本/说明/大小 → 下载进度）
+      // OTA：新版本对话框（版本/说明/大小 → 前往官网下载 → 系统确认侧载）
       if (this.otaDialogOpen) {
         this.otaUpdateDialog()
-      }
-
-      // OTA：下载完成后的安装指引（hdc install 命令可复制）
-      if (this.otaGuideOpen) {
-        this.otaGuideDialog()
       }
 
       if (this.toast.length > 0) {
@@ -1542,7 +1548,7 @@ export struct MePage {
   /**
    * B（v5.3.9）：设置行文案唯一读取点。形参只有行键（常量 'keys'/'kh'/'sync'…），
    * 标题/副标题在 Builder 内按键直接读 @State（khList.length / syncLastAt / langCode /
-   * otaUrl / versionText 等），不再把状态派生文案按值传给 @Builder。
+   * versionText 等），不再把状态派生文案按值传给 @Builder。
    */
   private navTitle(key: string): string {
     if (key === 'keys') {
@@ -1602,7 +1608,7 @@ export struct MePage {
       return `${mt('mobile.me.langSub')} · ${this.langLabel(this.langCode)}`;
     }
     if (key === 'ota') {
-      return this.otaUrl;
+      return OTA_MANIFEST_DEFAULT;
     }
     if (key === 'version') {
       return mt('mobile.me.otaServerSub');
@@ -1615,7 +1621,7 @@ export struct MePage {
 
   /** B：navRow(key, onTap) —— 形参只剩常量行键与回调；文案在 Builder 内读 @State。
    *  文案用原生 Text（EText 的形参是普通字段，按值传入不会随状态刷新；
-   *  这里必须随 khList/syncLastAt/langCode/otaUrl/versionText 变化，故内联 Text，
+   *  这里必须随 khList/syncLastAt/langCode/versionText 变化，故内联 Text，
    *  maxLines + ellipsis 仍按 §5.5 显式设置，视觉与 EText 等价）。 */
   @Builder
   navRow(key: string, onTap: () => void) {
@@ -1656,7 +1662,13 @@ export struct MePage {
    * 按 kind（常量标识）直接读 @State appLockOn / spaEncrypt。
    */
   private toggleOn(kind: string): boolean {
-    return kind === 'spaEncrypt' ? this.spaEncrypt : this.appLockOn;
+    if (kind === 'spaEncrypt') {
+      return this.spaEncrypt;
+    }
+    if (kind === 'otaBeta') {
+      return this.otaChannel === 'beta';
+    }
+    return this.appLockOn;
   }
 
   /**
@@ -1751,10 +1763,7 @@ export struct MePage {
     if (field === 'davPassphrase') {
       return this.davPassphrase;
     }
-    if (field === 'otaUrl') {
-      return this.otaUrl;
-    }
-    return this.otaPubkey;
+    return '';
   }
 
   /** B：input2(placeholder, field, onChange) —— 形参只剩常量占位/字段键与回调。 */
@@ -2620,33 +2629,53 @@ export struct MePage {
     .scrollable(ScrollDirection.Vertical)
   }
 
-  /* ---------- OTA 服务（清单地址 / 联调公钥） ---------- */
+  /* ---------- OTA 服务（统一 mobile 清单：官方源固定 + Beta 渠道开关 + 检查更新） ---------- */
 
   @Builder
   otaPanel() {
     Scroll() {
       Column() {
-        this.fieldLabel2(mt('mobile.me.otaUrl'))
-        this.input2(OTA_MANIFEST_DEFAULT, 'otaUrl', (v: string) => {
-          this.otaUrl = v;
-        })
+        this.fieldLabel2(mt('mobile.me.otaOfficialSource'))
+        this.note2(OTA_MANIFEST_DEFAULT)
         this.note2(mt('mobile.me.otaServerSub'))
 
-        this.fieldLabel2(mt('mobile.me.otaPubkey'))
-        this.input2(mt('mobile.me.otaPubkey'), 'otaPubkey', (v: string) => {
-          this.otaPubkey = v;
+        this.toggleRow(mt('mobile.me.otaBetaChannel'), mt('mobile.me.otaBetaSub'), 'otaBeta', (on: boolean) => {
+          this.setOtaChannel(on);
         })
-        this.note2(mt('mobile.me.otaPubkeyHint'))
+
+        this.fieldLabel2(mt('mobile.me.otaAutoPolicy'))
+        ForEach(OTA_AUTO_POLICIES, (policy: string) => {
+          Row() {
+            Text() {
+              Span(this.otaPolicyLabel(policy))
+                .fontSize(14)
+                .fontColor(this.otaAutoPolicy === policy ? AppTheme.c('accent-text') : AppTheme.c('text-primary'))
+              if (this.otaAutoPolicy === policy) {
+                Span('  ●')
+                  .fontSize(14)
+                  .fontColor(AppTheme.c('accent-text'))
+              }
+            }
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .height(48)
+          .padding({ left: 12, right: 12 })
+          .margin({ top: 4 })
+          .borderRadius(12)
+          .backgroundColor(AppTheme.c('bg-elevated'))
+          .onClick(() => {
+            this.setOtaAutoPolicy(policy);
+          })
+        }, (policy: string) => policy)
 
         Row() {
-          this.btn2(mt('mobile.me.otaSave'), AppTheme.c('accent-strong'), (): void => {
-            this.otaSave();
-          })
           Button(this.checking ? mt('mobile.me.checking') : mt('mobile.me.checkUpdate'))
             .constraintSize({ minWidth: 120 })
             .height(44)
             .fontSize(13)
-            .margin({ left: 12 })
             .enabled(!this.checking)
             .backgroundColor('#1E3A8A')
             .onClick(() => {
@@ -2655,7 +2684,7 @@ export struct MePage {
           Blank()
         }
         .width('100%')
-        .margin({ top: 8 })
+        .margin({ top: 12 })
 
         this.note2(mt('mobile.me.otaNoteAbout'))
         Blank().height(24)
@@ -2667,7 +2696,7 @@ export struct MePage {
     .scrollable(ScrollDirection.Vertical)
   }
 
-  /** 新版本对话框：版本 / 说明 / 大小 + 下载（进度内联展示） */
+  /** 新版本对话框：仅展示版本/说明/大小 + 前往官网下载（不展示命令行安装指引、不在应用内下载 HAP） */
   @Builder
   otaUpdateDialog() {
     Column() {
@@ -2679,7 +2708,7 @@ export struct MePage {
         Row() {
           Text(`${mt('mobile.me.otaSizeLabel')}: ${this.fmtSize(this.otaSize)}`).fontSize(12).fontColor(AppTheme.c('text-secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          Text(this.otaReleaseDate).fontSize(12).fontColor(AppTheme.c('text-muted')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.otaPublishedAt).fontSize(12).fontColor(AppTheme.c('text-muted')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .width('100%')
         .padding({ left: 18, right: 18, bottom: 4 })
@@ -2696,31 +2725,23 @@ export struct MePage {
         .constraintSize({ maxHeight: 160 })
         .padding({ left: 18, right: 18 })
 
-        if (this.otaBusy) {
-          Text(tf('mobile.me.otaDownloading', [`${this.otaPct}`])).fontSize(12).fontColor(AppTheme.c('accent-text')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .padding({ left: 18, right: 18, top: 8 })
-        }
-
         Row() {
           Button(mt('mobile.me.otaLater'))
             .constraintSize({ minWidth: 96 })
             .height(44)
             .backgroundColor(AppTheme.c('bg-secondary'))
             .fontColor(AppTheme.c('text-secondary'))
-            .enabled(!this.otaBusy)
             .onClick(() => {
               this.otaDialogOpen = false;
             })
-          Button(this.otaBusy ? `${this.otaPct}%` : mt('mobile.me.otaDownload'))
-            .constraintSize({ minWidth: 120 })
+          Button(mt('mobile.me.otaGoOfficial'))
+            .constraintSize({ minWidth: 150 })
             .height(44)
             .margin({ left: 12 })
             .backgroundColor(AppTheme.c('accent-strong'))
             .fontColor(AppTheme.c('bg-primary'))
-            .enabled(!this.otaBusy)
             .onClick(() => {
-              this.otaDownload();
+              this.otaOpenOfficialDownload();
             })
         }
         .width('100%')
@@ -2735,66 +2756,7 @@ export struct MePage {
     .height('100%')
     .backgroundColor('rgba(2,6,23,0.55)')
     .onClick(() => {
-      if (!this.otaBusy) {
-        this.otaDialogOpen = false;
-      }
-    })
-  }
-
-  /** 安装指引对话框：HAP 本地路径 + hdc install 命令（可复制）+ 市场更新说明 */
-  @Builder
-  otaGuideDialog() {
-    Column() {
-      Blank()
-      Column() {
-        EText({
-          content: mt('mobile.me.otaInstallGuide'), fsize: 15, weight: FontWeight.Bold,
-          color: AppTheme.c('text-primary'), lines: 1
-        })
-          .width('100%')
-          .padding({ left: 18, right: 18, top: 16, bottom: 4 })
-        Text(this.otaPath).fontSize(11).fontColor(AppTheme.c('text-secondary')).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .padding({ left: 18, right: 18, top: 4 })
-        Text(this.otaCmd).fontSize(12).fontColor(AppTheme.c('accent-text')).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .padding(10)
-          .margin({ left: 18, right: 18, top: 8 })
-          .borderRadius(8)
-          .backgroundColor(AppTheme.c('bg-primary'))
-        this.note2(mt('mobile.me.otaGuideTip'))
-
-        Row() {
-          Button(mt('mobile.me.otaCopy'))
-            .constraintSize({ minWidth: 120 })
-            .height(44)
-            .backgroundColor('#1E3A8A')
-            .onClick(() => {
-              this.otaCopyCmd();
-            })
-          Button(mt('mobile.me.ok'))
-            .constraintSize({ minWidth: 96 })
-            .height(44)
-            .margin({ left: 12 })
-            .backgroundColor(AppTheme.c('accent-strong'))
-            .fontColor(AppTheme.c('bg-primary'))
-            .onClick(() => {
-              this.otaGuideOpen = false;
-            })
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.End)
-        .padding({ left: 18, right: 18, top: 12, bottom: 14 })
-      }
-      .width('86%')
-      .backgroundColor(AppTheme.c('bg-elevated'))
-      .borderRadius(14)
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor('rgba(2,6,23,0.55)')
-    .onClick(() => {
-      this.otaGuideOpen = false;
+      this.otaDialogOpen = false;
     })
   }
 

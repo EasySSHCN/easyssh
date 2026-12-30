@@ -15,7 +15,10 @@ $rules = @(
     @{ old = 'B:\Users\ZhenAn';   new = 'C:\Users\buildr' },
     @{ old = 'ZhenAn';            new = 'user00' },
     @{ old = 'deepseek-harness';  new = 'localfixture-000' },
-    @{ old = 'default-workspace';  new = 'sandbox-project00' }
+    @{ old = 'default-workspace';  new = 'sandbox-project00' },
+    @{ old = '.cargo';            new = '_cargo' },
+    @{ old = 'B:\Users';          new = 'C:\Users' },
+    @{ old = 'B:\dev';            new = 'C:\dev' }
 )
 foreach ($r in $rules) {
     if ($r.old.Length -ne $r.new.Length) {

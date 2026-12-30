@@ -1,0 +1,66 @@
+﻿== 2026-12-20 08:43:24 cleanup ==
+force-stop: force stop process successfully.
+home: No Error
+clean -c -d: clean bundle cache files successfully.
+clean -d: clean bundle data files successfully.
+clean -c: clean bundle cache files successfully.
+setmode 600: Set Mode: 600
+Set Mode Success!
+tmp layouts before:
+-rw-r--r-- 1 shell shell 114690 2026-12-16 08:07 /data/local/tmp/layout_507154220488.json
+-rw-r--r-- 1 shell shell  69419 2026-12-16 08:08 /data/local/tmp/layout_507211636566.json
+-rw-r--r-- 1 shell shell  82045 2026-12-16 08:09 /data/local/tmp/layout_507239846184.json
+-rw-r--r-- 1 shell shell  82045 2026-12-16 08:09 /data/local/tmp/layout_507255014482.json
+-rw-r--r-- 1 shell shell  82047 2026-12-16 08:09 /data/local/tmp/layout_507266444352.json
+-rw-r--r-- 1 shell shell 114690 2026-12-16 08:09 /data/local/tmp/layout_507276073155.json
+-rw-r--r-- 1 shell shell 114686 2026-12-16 08:10 /data/local/tmp/layout_507301494942.json
+-rw-r--r-- 1 shell shell  82047 2026-12-16 08:10 /data/local/tmp/layout_507321276293.json
+-rw-r--r-- 1 shell shell  82047 2026-12-16 08:11 /data/local/tmp/layout_507340031964.json
+-rw-r--r-- 1 shell shell  93053 2026-12-16 08:11 /data/local/tmp/layout_507377878011.json
+-rw-r--r-- 1 shell shell  97567 2026-12-16 08:11 /data/local/tmp/layout_507395400860.json
+-rw-r--r-- 1 shell shell  97567 2026-12-16 08:12 /data/local/tmp/layout_507411753577.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:12 /data/local/tmp/layout_507451391647.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:13 /data/local/tmp/layout_507477930596.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:13 /data/local/tmp/layout_507506616551.json
+-rw-r--r-- 1 shell shell  77300 2026-12-16 08:14 /data/local/tmp/layout_507523306862.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:14 /data/local/tmp/layout_507540311975.json
+-rw-r--r-- 1 shell shell  77300 2026-12-16 08:14 /data/local/tmp/layout_507557087642.json
+-rw-r--r-- 1 shell shell  77300 2026-12-16 08:14 /data/local/tmp/layout_507573886501.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:15 /data/local/tmp/layout_507590671592.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:15 /data/local/tmp/layout_507607387374.json
+-rw-r--r-- 1 shell shell  77300 2026-12-16 08:15 /data/local/tmp/layout_507624445693.json
+-rw-r--r-- 1 shell shell  77302 2026-12-16 08:16 /data/local/tmp/layout_507641303520.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:16 /data/local/tmp/layout_507658084585.json
+-rw-r--r-- 1 shell shell  77304 2026-12-16 08:16 /data/local/tmp/layout_507674955506.json
+-rw-r--r-- 1 shell shell 237246 2026-12-16 08:16 /data/local/tmp/layout_507692637301.json
+-rw-r--r-- 1 shell shell    420 2026-12-16 13:02 /data/local/tmp/layout_518629061048.json
+-rw-r--r-- 1 shell shell 186987 2026-12-16 13:03 /data/local/tmp/layout_518681461437.json
+-rw-r--r-- 1 shell shell 105876 2026-12-16 13:04 /data/local/tmp/layout_518702539211.json
+-rw-r--r-- 1 shell shell 189087 2026-12-16 14:26 /data/local/tmp/layout_523659587373.json
+-rw-r--r-- 1 shell shell  89190 2026-12-16 14:30 /data/local/tmp/layout_523913302407.json
+-rw-r--r-- 1 shell shell  80431 2026-12-20 08:30 /data/local/tmp/layout_824366594084.json
+-rw-r--r-- 1 shell shell 273142 2026-12-20 08:40 /data/local/tmp/layout_824930883226.json
+-rw-r--r-- 1 shell shell  85889 2026-12-20 08:40 /data/local/tmp/layout_824969971199.json
+-rw-r--r-- 1 shell shell  85889 2026-12-20 08:41 /data/local/tmp/layout_824986709070.json
+-rw-r--r-- 1 shell shell  70560 2026-12-20 08:42 /data/local/tmp/layout_825049888400.json
+-rw-r--r-- 1 shell shell  70560 2026-12-20 08:42 /data/local/tmp/layout_825056726555.json
+-rw-r--r-- 1 shell shell 101471 2026-12-20 08:42 /data/local/tmp/layout_825065986990.json
+-rw-r--r-- 1 shell shell 103593 2026-12-20 08:42 /data/local/tmp/layout_825079010679.json
+-rw-r--r-- 1 shell shell  74403 2026-12-20 08:42 /data/local/tmp/layout_825088122357.json
+-rw-r--r-- 1 shell shell 101535 2026-12-20 08:42 /data/local/tmp/layout_825097308919.json
+-rw-r--r-- 1 shell shell  78082 2026-12-20 08:42 /data/local/tmp/layout_825101017907.json
+-rw-r--r-- 1 shell shell 103627 2026-12-20 08:43 /data/local/tmp/layout_825117636786.json
+-rw-r--r-- 1 shell shell  83526 2026-12-20 08:43 /data/local/tmp/layout_825122021922.json
+rm tmp layouts: 
+tmp layouts after: ls: /data/local/tmp/layout_*.json: No such file or directory
+installed version:     "versionCode": 5040100, |     "versionName": "5.4.1"
+process check: shell         62942   3990 0 04:42:38 ?     00:00:00 sh -c ps -ef | grep -i easyssh
+shell         62946  62942 0 04:42:38 ?     00:00:00 grep -i easyssh
+foreground-ish:         ready #1  window attached #0  launcher #0
+        ready #1  window attached #0  launcher #0
+        ready #1  window attached #0  launcher #0
+        ready #1  window attached #0  launcher #0
+        ready #1  window attached #0  launcher #0
+        ready #1  window attached #0  launcher #0
+        ready #1  window attached #0  launcher #0
+        ready #1  window attached #0  launcher #0

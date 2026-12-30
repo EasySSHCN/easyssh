@@ -265,6 +265,419 @@ pub fn ensure_version_increasing(
     }
 }
 
+/* ============================ 统一 mobile 清单（easymobile-ota-v1，HarmonyOS） ============================ */
+
+/// 统一移动清单 schema
+pub const MOBILE_SCHEMA: &str = "easymobile-ota-v1";
+/// HarmonyOS 统一 appId（bundleName）
+pub const HARMONY_APP_ID: &str = "cn.easyssh.app";
+/// HarmonyOS 统一 ABI（固定 arm64-v8a）
+pub const HARMONY_ABI: &str = "arm64-v8a";
+
+/// 统一 mobile 清单响应上限（512KB）与分离 `.sig` 上限（4KB）
+const MOBILE_MANIFEST_MAX_BYTES: u64 = 512 * 1024;
+const MOBILE_SIG_MAX_BYTES: usize = 4 * 1024;
+
+/// 统一 mobile 清单根对象（camelCase；未知字段忽略）。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileManifest {
+    #[serde(default)]
+    pub schema: String,
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub platforms: MobilePlatforms,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobilePlatforms {
+    #[serde(default)]
+    pub android: Option<MobilePlatform>,
+    #[serde(default)]
+    pub harmony: Option<MobilePlatform>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobilePlatform {
+    #[serde(default)]
+    pub app_id: String,
+    #[serde(default)]
+    pub variants: Vec<MobileVariant>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileVariant {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub version_code: u64,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub abi: String,
+    #[serde(default)]
+    pub api: Option<u32>,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub min_version: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub published_at: String,
+    /// 0..=100；缺失/越界均拒绝（保守：避免缺字段被当作全量）
+    #[serde(default)]
+    pub rollout_percent: Option<u16>,
+}
+
+/// UNIX 秒时钟（mobile 回包 fetchedAt 用；与 Android 回包同口径）
+fn unix_secs_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn is_https_url(url: &str) -> bool {
+    let u = url.trim();
+    if !u.starts_with("https://") {
+        return false;
+    }
+    let rest = &u["https://".len()..];
+    !rest.is_empty() && !rest.starts_with('/')
+}
+
+fn validate_mobile_variant(v: &MobileVariant, idx: usize, require_api: bool) -> Result<(), String> {
+    if v.version.trim().is_empty() {
+        return Err(format!("OTA_FORMAT|variants[{idx}].version 不能为空"));
+    }
+    if v.version_code == 0 {
+        return Err(format!("OTA_FORMAT|variants[{idx}].versionCode 必须 > 0"));
+    }
+    if !is_https_url(&v.url) {
+        return Err(format!("OTA_FORMAT|variants[{idx}].url 必须为 https:// 地址"));
+    }
+    let sha = v.sha256.trim();
+    if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("OTA_FORMAT|variants[{idx}].sha256 必须为 64 位 hex 字符串"));
+    }
+    if v.size == 0 {
+        return Err(format!("OTA_FORMAT|variants[{idx}].size 必须 > 0"));
+    }
+    if v.abi.trim().is_empty() {
+        return Err(format!("OTA_FORMAT|variants[{idx}].abi 不能为空"));
+    }
+    if v.channel != "stable" && v.channel != "beta" {
+        return Err(format!("OTA_FORMAT|variants[{idx}].channel 仅支持 stable/beta"));
+    }
+    match v.rollout_percent {
+        Some(p) if p <= 100 => {}
+        _ => return Err(format!("OTA_FORMAT|variants[{idx}].rolloutPercent 必须在 0..=100")),
+    }
+    if require_api && !matches!(v.api, Some(a) if a > 0) {
+        return Err(format!("OTA_FORMAT|variants[{idx}].api 缺失或非法（Harmony 必须 > 0）"));
+    }
+    Ok(())
+}
+
+/// 校验统一 mobile 清单字段（不验签；调用方必须先完成原始字节验签或本地生成后自检）。
+pub fn validate_mobile(m: &MobileManifest) -> Result<(), String> {
+    if m.schema.trim() != MOBILE_SCHEMA {
+        return Err(format!(
+            "OTA_FORMAT|schema 必须为 {MOBILE_SCHEMA}（实际: {}）",
+            m.schema.trim()
+        ));
+    }
+    if m.platforms.android.is_none() && m.platforms.harmony.is_none() {
+        return Err("OTA_FORMAT|清单缺少平台数据（android/harmony 均为空）".into());
+    }
+    if let Some(p) = &m.platforms.android {
+        if p.app_id.trim().is_empty() {
+            return Err("OTA_FORMAT|android 平台缺少 appId".into());
+        }
+        if p.variants.is_empty() {
+            return Err("OTA_FORMAT|android 平台缺少 variants".into());
+        }
+        for (i, v) in p.variants.iter().enumerate() {
+            validate_mobile_variant(v, i, false)?;
+        }
+    }
+    if let Some(p) = &m.platforms.harmony {
+        if p.app_id.trim().is_empty() {
+            return Err("OTA_FORMAT|harmony 平台缺少 appId".into());
+        }
+        if p.app_id.trim() != HARMONY_APP_ID {
+            return Err(format!(
+                "OTA_FORMAT|harmony appId 不匹配（期望 {HARMONY_APP_ID}，实际 {}）",
+                p.app_id.trim()
+            ));
+        }
+        if p.variants.is_empty() {
+            return Err("OTA_FORMAT|harmony 平台缺少 variants".into());
+        }
+        for (i, v) in p.variants.iter().enumerate() {
+            validate_mobile_variant(v, i, true)?;
+        }
+    }
+    Ok(())
+}
+
+fn mobile_pubkey() -> Result<[u8; 32], String> {
+    let embedded = OTA_PUBKEY_B64.trim();
+    if embedded.is_empty() {
+        return Err("OTA_VERIFY|客户端内嵌公钥未配置".into());
+    }
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(embedded)
+        .map_err(|e| format!("OTA_VERIFY|内嵌公钥 base64 非法: {e}"))?;
+    raw.try_into()
+        .map_err(|v: Vec<u8>| format!("OTA_VERIFY|内嵌公钥长度非法({} != 32)", v.len()))
+}
+
+/// **先验签原始字节，再解析 JSON 并校验字段**。
+/// `.sig`：Ed25519 对 `manifest.json` 原始字节的 64 字节签名，标准 base64 单行（允许末尾 LF）。
+/// 失败前缀：签名类 `OTA_SIG|`、格式类 `OTA_FORMAT|`。
+pub fn verify_mobile_manifest_bytes(
+    manifest_bytes: &[u8],
+    sig_b64: &str,
+    pubkey32: &[u8],
+) -> Result<MobileManifest, String> {
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(sig_b64.trim())
+        .map_err(|e| format!("OTA_SIG|签名 base64 解码失败: {e}"))?;
+    if raw.len() != 64 {
+        return Err(format!("OTA_SIG|签名长度非法({} != 64)", raw.len()));
+    }
+    let pk: [u8; 32] = pubkey32
+        .try_into()
+        .map_err(|_| "OTA_SIG|公钥长度非法(必须 32 字节)".to_string())?;
+    let vk = ed25519_dalek::VerifyingKey::from_bytes(&pk)
+        .map_err(|e| format!("OTA_SIG|公钥解析失败: {e}"))?;
+    let sig_arr: [u8; 64] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| "OTA_SIG|签名长度非法".to_string())?;
+    let sig = ed25519_dalek::Signature::from_bytes(&sig_arr);
+    use ed25519_dalek::Verifier as _;
+    // 1) 先验签原始字节（任何 JSON 解析都在验签之后）
+    vk.verify(manifest_bytes, &sig)
+        .map_err(|_| "OTA_SIG|清单原始字节签名校验失败（清单被篡改或签名无效）".to_string())?;
+    // 2) 再解析 + 字段校验
+    let m: MobileManifest = serde_json::from_slice(manifest_bytes)
+        .map_err(|e| format!("OTA_FORMAT|mobile 清单 JSON 解析失败: {e}"))?;
+    validate_mobile(&m)?;
+    Ok(m)
+}
+
+/// 灰度分桶：`sha256("{install_id}:{channel}:{version_code}")` 前 8 字节按**大端**解释后 `% 100`。
+/// 与 Android 契约一致，结果恒 0..=99。
+pub fn rollout_bucket(install_id: &str, channel: &str, version_code: u64) -> u8 {
+    let input = format!("{install_id}:{channel}:{version_code}");
+    let digest = Sha256::digest(input.as_bytes());
+    let mut be = [0u8; 8];
+    be.copy_from_slice(&digest[..8]);
+    (u64::from_be_bytes(be) % 100) as u8
+}
+
+pub fn rollout_included(install_id: &str, channel: &str, version_code: u64, rollout_percent: u16) -> bool {
+    if rollout_percent >= 100 {
+        return true;
+    }
+    rollout_bucket(install_id, channel, version_code) < rollout_percent.min(100) as u8
+}
+
+fn normalize_channel(channel: &str) -> Result<&'static str, String> {
+    match channel.trim() {
+        "stable" => Ok("stable"),
+        "beta" => Ok("beta"),
+        other => Err(format!("OTA_ARG|channel 仅支持 stable/beta（实际: {other}）")),
+    }
+}
+
+/// 统一 mobile 检查参数校验（联网前调用；纯函数便于单测）。
+fn validate_mobile_check_args(
+    manifest_url: &str,
+    install_id: &str,
+    channel: &str,
+) -> Result<(&'static str, String), String> {
+    let url = manifest_url.trim();
+    if url.is_empty() {
+        return Err("OTA_ARG|manifestUrl 缺失".into());
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(format!("OTA_ARG|manifestUrl 必须是 http(s) 绝对地址: {url}"));
+    }
+    let ch = normalize_channel(channel)?;
+    let install = install_id.trim();
+    if install.is_empty() {
+        return Err("OTA_ARG|installId 不能为空".into());
+    }
+    Ok((ch, install.to_string()))
+}
+
+/// 按上限 GET 一个资源；网络/HTTP/读失败 → `OTA_NET|`，超限 → 指定前缀。
+fn http_get_limited(
+    url: &str,
+    max: usize,
+    what: &str,
+    oversize_prefix: &str,
+) -> Result<Vec<u8>, String> {
+    let resp = ota_agent()
+        .get(url)
+        .call()
+        .map_err(|e| net_err(what, url, e))?;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(max as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("OTA_NET|{what}读取失败: {e}"))?;
+    if buf.len() > max {
+        return Err(format!(
+            "{oversize_prefix}|{what}超过 {}KB 上限",
+            max / 1024
+        ));
+    }
+    Ok(buf)
+}
+
+/// 纯决策逻辑（已验签、已校验的 mobile 清单）：取 platforms.harmony → appId 校验 →
+/// 渠道过滤（beta 可接受 stable；同 versionCode 优先请求渠道）→ ABI 固定 arm64-v8a →
+/// `api <= 设备 api_version` → 取最高 versionCode → 同版/旧版成功返回 `updateAvailable:false` →
+/// minVersion 门 → 灰度桶。成功回包不包含 `install_id`。
+pub fn evaluate_mobile_manifest(
+    m: &MobileManifest,
+    cur_version: &str,
+    cur_code: u64,
+    install_id: &str,
+    channel: &str,
+    api_version: u32,
+) -> Result<String, String> {
+    validate_mobile(m)?;
+    let req_channel = normalize_channel(channel)?;
+    let install = install_id.trim();
+    if install.is_empty() {
+        return Err("OTA_ARG|installId 不能为空".into());
+    }
+    let cur_ver = cur_version.trim().to_string();
+    let pk = mobile_pubkey()?;
+    let fp = pubkey_fingerprint(&pk);
+    let fetched_at = unix_secs_now();
+
+    let harmony = m
+        .platforms
+        .harmony
+        .as_ref()
+        .ok_or("OTA_FORMAT|清单缺少 harmony 平台")?;
+    if harmony.app_id.trim() != HARMONY_APP_ID {
+        return Err(format!(
+            "OTA_FORMAT|harmony appId 不匹配（期望 {HARMONY_APP_ID}，实际 {}）",
+            harmony.app_id.trim()
+        ));
+    }
+
+    // eligible = 渠道允许 + abi 固定 arm64-v8a + api <= 设备 api_version
+    // 选最高 versionCode；同 versionCode 时请求渠道优先（beta 用户优先 beta 变体）。
+    let mut best: Option<(&MobileVariant, u8)> = None;
+    for v in &harmony.variants {
+        let chan_ok = v.channel == "stable" || (req_channel == "beta" && v.channel == "beta");
+        if !chan_ok {
+            continue;
+        }
+        if !v.abi.trim().eq_ignore_ascii_case(HARMONY_ABI) {
+            continue;
+        }
+        let api_ok = matches!(v.api, Some(a) if a > 0 && a <= api_version);
+        if !api_ok {
+            continue;
+        }
+        let chan_rank: u8 = if v.channel == req_channel { 1 } else { 0 };
+        let better = match best {
+            None => true,
+            Some((bv, bchan)) => {
+                v.version_code > bv.version_code
+                    || (v.version_code == bv.version_code && chan_rank > bchan)
+            }
+        };
+        if better {
+            best = Some((v, chan_rank));
+        }
+    }
+    let (v, _chan_rank) = best.ok_or("OTA_FORMAT|没有适配当前设备的更新变体")?;
+
+    // 同版/旧版：成功返回 updateAvailable:false（不是错误，绝不抛 OTA_VERSION）
+    if v.version_code <= cur_code {
+        return Ok(serde_json::json!({
+            "ok": true,
+            "updateAvailable": false,
+            "rolloutExcluded": false,
+            "reason": "upToDate",
+            "currentVersion": cur_ver,
+            "currentVersionCode": cur_code,
+            "signatureVerified": true,
+            "pubkeyFingerprint": fp,
+            "fetchedAt": fetched_at,
+        })
+        .to_string());
+    }
+
+    // minVersion 门：当前版本低于最低可升级版本 → 提示官网完整包
+    let min_v = v.min_version.trim();
+    if !min_v.is_empty() && version_gt(min_v, &cur_ver) {
+        return Err(format!(
+            "{ERR_VERSION}|当前版本低于最低可升级版本（当前 {cur_ver}，最低 {min_v}），请前往官网下载完整安装包"
+        ));
+    }
+
+    // 灰度：rolloutPercent < 100 且 bucket >= rolloutPercent → 成功返回但不推送
+    let pct = v.rollout_percent.unwrap_or(0);
+    if pct < 100 && !rollout_included(install, &v.channel, v.version_code, pct) {
+        return Ok(serde_json::json!({
+            "ok": true,
+            "updateAvailable": false,
+            "rolloutExcluded": true,
+            "reason": "rolloutExcluded",
+            "currentVersion": cur_ver,
+            "currentVersionCode": cur_code,
+            "signatureVerified": true,
+            "pubkeyFingerprint": fp,
+            "fetchedAt": fetched_at,
+        })
+        .to_string());
+    }
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "updateAvailable": true,
+        "rolloutExcluded": false,
+        "version": v.version,
+        "versionCode": v.version_code,
+        "url": v.url,
+        "sha256": v.sha256.trim().to_ascii_lowercase(),
+        "size": v.size,
+        "abi": v.abi,
+        "api": v.api.unwrap_or(0),
+        "channel": v.channel,
+        "minVersion": v.min_version,
+        "notes": v.notes,
+        "publishedAt": v.published_at,
+        "rolloutPercent": pct,
+        "signatureVerified": true,
+        "pubkeyFingerprint": fp,
+        "fetchedAt": fetched_at,
+        "currentVersion": cur_ver,
+        "currentVersionCode": cur_code,
+    })
+    .to_string())
+}
+
 /* ============================ 下载路径 ============================ */
 
 /// 文件名净化：只取末段 basename（防 ../ 穿越），控制字符替换为 '_'。
@@ -608,6 +1021,87 @@ pub async fn ota_download(
     Ok(path)
 }
 
+/// ArkTS: otaCheckMobile(manifestUrl, curVersion?, curVersionCode?, installId, channel, apiVersion) → JSON。
+///
+/// 统一 mobile 清单（`easymobile-ota-v1`）检查：GET `manifestUrl`（≤512KB）与 `manifestUrl.sig`（≤4KB），
+/// **先验签原始字节再解析**，随后取 `platforms.harmony`、校验 appId=`cn.easyssh.app`、ABI 固定
+/// `arm64-v8a`、`api <= apiVersion`、渠道 stable/beta（beta 可接受 stable）、最高 versionCode、同版/旧版
+/// 返回 `updateAvailable:false`、`minVersion` 门、灰度桶。
+///
+/// - `curVersion` 缺省：回落到 `crate::version()` 文本解析（同旧 `ota_check`）；`curVersionCode` 缺省 0。
+/// - 参数 `channel` 仅 `stable`/`beta`、`installId` 非空，均在联网前校验（失败 `OTA_ARG|`）。
+/// - 回包不包含 `installId`；`signatureVerified:true`、`pubkeyFingerprint`、`fetchedAt` 与旧回包同口径。
+#[napi]
+pub async fn ota_check_mobile(
+    manifest_url: String,
+    cur_version: Option<String>,
+    cur_version_code: Option<f64>,
+    install_id: String,
+    channel: String,
+    api_version: u32,
+) -> napi_ohos::Result<String> {
+    // 参数校验（联网前）
+    let (req_channel, install) = validate_mobile_check_args(&manifest_url, &install_id, &channel)
+        .map_err(|e| logx::napi_err("otaCheckMobile", e))?;
+    let url = manifest_url.trim().to_string();
+    let sig_url = format!("{url}.sig");
+    let pk = mobile_pubkey().map_err(|e| logx::napi_err("otaCheckMobile", e))?;
+
+    let cur_v = cur_version
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| parse_version_string(&crate::version()));
+    let cur_code = cur_version_code.unwrap_or(0.0).max(0.0) as u64;
+    let url_for_req = url.clone();
+    let log_url = url_for_req.clone();
+
+    let (manifest_bytes, sig_text) = tokio::task::spawn_blocking(
+        move || -> Result<(Vec<u8>, String), String> {
+            let mb = http_get_limited(
+                &url_for_req,
+                MOBILE_MANIFEST_MAX_BYTES as usize,
+                "mobile 清单 GET 失败",
+                "OTA_FORMAT",
+            )?;
+            if mb.is_empty() {
+                return Err("OTA_NET|清单为空（服务端返回 0 字节）".into());
+            }
+            let sb = http_get_limited(
+                &sig_url,
+                MOBILE_SIG_MAX_BYTES,
+                "mobile 签名 GET 失败",
+                "OTA_SIG",
+            )?;
+            if sb.is_empty() {
+                return Err("OTA_SIG|签名文件为空（服务端返回 0 字节）".into());
+            }
+            let st = String::from_utf8(sb)
+                .map_err(|e| format!("OTA_SIG|签名文件非 UTF-8: {e}"))?;
+            Ok((mb, st))
+        },
+    )
+    .await
+    .map_err(|e| logx::napi_err("otaCheckMobile", format!("OTA_NET|内部任务失败: {e}")))?
+    .map_err(|e| logx::napi_err("otaCheckMobile", e))?;
+
+    // 先验签原始字节，再解析（verify_mobile_manifest_bytes 内部顺序固定）
+    let m = verify_mobile_manifest_bytes(&manifest_bytes, &sig_text, &pk)
+        .map_err(|e| logx::napi_err("otaCheckMobile", e))?;
+    let out = evaluate_mobile_manifest(&m, &cur_v, cur_code, &install, req_channel, api_version)
+        .map_err(|e| logx::napi_err("otaCheckMobile", e))?;
+
+    let n_variants = m
+        .platforms
+        .harmony
+        .as_ref()
+        .map(|p| p.variants.len())
+        .unwrap_or(0);
+    logx::info(&format!(
+        "otaCheckMobile: {log_url} harmony variants={n_variants} verified; channel={req_channel} current={cur_v} ({cur_code}) api={api_version}"
+    ));
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,5 +1323,448 @@ mod tests {
         let mut bad2 = m.clone();
         bad2.url = bad2.url.replace("EasySSH-5.3.3.hap", "EasySSH-6.0.0.hap");
         assert!(verify_manifest(&bad2, &pk).is_err());
+    }
+
+    /* ---------------- 统一 mobile 清单（easymobile-ota-v1，HarmonyOS） ---------------- */
+
+    /// RFC 8032 §7.1 TEST 1 测试私钥种子（仅测试用，非发布钥）
+    const MOB_TEST_SEED: [u8; 32] = [
+        0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c,
+        0xc4, 0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae,
+        0x7f, 0x60,
+    ];
+    const MOB_TEST_PK_HEX: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+
+    fn mob_sk() -> SigningKey {
+        SigningKey::from_bytes(&MOB_TEST_SEED)
+    }
+
+    fn mob_pk() -> [u8; 32] {
+        mob_sk().verifying_key().to_bytes()
+    }
+
+    fn mob_hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn mob_sign_raw(bytes: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(mob_sk().sign(bytes).to_bytes())
+    }
+
+    fn mob_json_with(overrides: &[(&str, serde_json::Value)]) -> String {
+        let mut v = serde_json::json!({
+            "schema": "easymobile-ota-v1",
+            "generatedAt": "2026-12-20T02:00:00Z",
+            "platforms": {
+                "harmony": {
+                    "appId": "cn.easyssh.app",
+                    "variants": [{
+                        "version": "5.4.0",
+                        "versionCode": 5040000,
+                        "url": "https://easyssh.cn/ota/mobile/harmony/EasySSH-harmony-5.4.0-arm64-v8a.hap",
+                        "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                        "size": 9446314,
+                        "abi": "arm64-v8a",
+                        "api": 19,
+                        "channel": "stable",
+                        "minVersion": "5.3.10",
+                        "notes": "修复：鸿蒙测试说明",
+                        "publishedAt": "2026-12-20T02:00:00Z",
+                        "rolloutPercent": 100
+                    }]
+                }
+            }
+        });
+        for (path, val) in overrides {
+            let mut cur = &mut v;
+            let segs: Vec<&str> = path.split('.').collect();
+            for seg in &segs[..segs.len() - 1] {
+                cur = if let Ok(idx) = seg.parse::<usize>() {
+                    cur.get_mut(idx).unwrap_or_else(|| panic!("missing index in {path}"))
+                } else {
+                    cur.get_mut(*seg).unwrap_or_else(|| panic!("missing path {path}"))
+                };
+            }
+            let obj = cur.as_object_mut().unwrap();
+            let last = segs[segs.len() - 1];
+            if val.is_null() {
+                obj.remove(last);
+            } else {
+                obj.insert(last.to_string(), val.clone());
+            }
+        }
+        serde_json::to_string(&v).unwrap()
+    }
+
+    fn mob_manifest(json: &str) -> MobileManifest {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn mob_eval(m: &MobileManifest, cur_ver: &str, cur_code: u64, channel: &str, api: u32) -> Result<String, String> {
+        evaluate_mobile_manifest(m, cur_ver, cur_code, "test-install", channel, api)
+    }
+
+    fn mob_parse_out(s: &str) -> serde_json::Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn mobile_test_key_is_rfc8032_test1() {
+        assert_eq!(mob_hex(&mob_pk()), MOB_TEST_PK_HEX);
+    }
+
+    #[test]
+    fn mobile_verify_raw_bytes_ok_and_tamper_rejected() {
+        let pk = mob_pk();
+        let json = mob_json_with(&[]);
+        let bytes = json.as_bytes();
+        let sig = mob_sign_raw(bytes);
+
+        let m = verify_mobile_manifest_bytes(bytes, &sig, &pk).expect("raw bytes verify");
+        assert_eq!(m.schema, "easymobile-ota-v1");
+        assert_eq!(m.generated_at, "2026-12-20T02:00:00Z");
+        let harmony = m.platforms.harmony.as_ref().unwrap();
+        assert_eq!(harmony.app_id, "cn.easyssh.app");
+        let v = &harmony.variants[0];
+        assert_eq!(v.version, "5.4.0");
+        assert_eq!(v.version_code, 5040000);
+        assert_eq!(v.size, 9446314);
+        assert_eq!(v.abi, "arm64-v8a");
+        assert_eq!(v.api, Some(19));
+        assert_eq!(v.min_version, "5.3.10");
+        assert_eq!(v.published_at, "2026-12-20T02:00:00Z");
+        assert_eq!(v.rollout_percent, Some(100));
+
+        // 允许 .sig 末尾 LF
+        assert!(verify_mobile_manifest_bytes(bytes, &format!("{sig}\n"), &pk).is_ok());
+
+        // 篡改 1 字节（JSON 仍合法，仅签名不再匹配）
+        let mut one = bytes.to_vec();
+        let pos = one.windows(5).position(|w| w == b"5.4.0").unwrap();
+        one[pos + 4] = b'1';
+        let e = verify_mobile_manifest_bytes(&one, &sig, &pk).unwrap_err();
+        assert!(e.starts_with("OTA_SIG|"), "got: {e}");
+
+        // 篡改多字节
+        let mut multi = bytes.to_vec();
+        let npos = multi.windows("鸿蒙".as_bytes().len()).position(|w| w == "鸿蒙".as_bytes()).unwrap();
+        multi[npos] = b'x';
+        multi[npos + 1] = b'y';
+        multi[pos + 4] = b'9';
+        let e = verify_mobile_manifest_bytes(&multi, &sig, &pk).unwrap_err();
+        assert!(e.starts_with("OTA_SIG|"), "got: {e}");
+
+        // 篡改签名字节（保持合法 base64/64B）
+        use base64::Engine as _;
+        let mut sig_raw = base64::engine::general_purpose::STANDARD.decode(sig.trim()).unwrap();
+        sig_raw[10] ^= 0x01;
+        let bad_sig = base64::engine::general_purpose::STANDARD.encode(&sig_raw);
+        let e = verify_mobile_manifest_bytes(bytes, &bad_sig, &pk).unwrap_err();
+        assert!(e.starts_with("OTA_SIG|"), "got: {e}");
+
+        // 坏 base64 / 长度不对 / 错公钥
+        let e = verify_mobile_manifest_bytes(bytes, "!!!not-base64!!!", &pk).unwrap_err();
+        assert!(e.starts_with("OTA_SIG|"), "got: {e}");
+        let e = verify_mobile_manifest_bytes(bytes, &base64::engine::general_purpose::STANDARD.encode([0u8; 10]), &pk).unwrap_err();
+        assert!(e.starts_with("OTA_SIG|"), "got: {e}");
+        let other_pk = SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes();
+        let e = verify_mobile_manifest_bytes(bytes, &sig, &other_pk).unwrap_err();
+        assert!(e.starts_with("OTA_SIG|"), "got: {e}");
+
+        // 先验签再解析：签名正确但 JSON 缺平台 → OTA_FORMAT；签名错且 JSON 非法 → OTA_SIG
+        let bad_json = br#"{"schema":"easymobile-ota-v1"}"#;
+        let e = verify_mobile_manifest_bytes(bad_json, &mob_sign_raw(bad_json), &pk).unwrap_err();
+        assert!(e.starts_with("OTA_FORMAT|"), "got: {e}");
+        let e = verify_mobile_manifest_bytes(b"not json at all", &sig, &pk).unwrap_err();
+        assert!(e.starts_with("OTA_SIG|"), "got: {e}");
+    }
+
+    #[test]
+    fn mobile_validate_rejects_bad_fields() {
+        let pk = mob_pk();
+        let check = |json: String, expect_prefix: &str| {
+            let bytes = json.as_bytes();
+            let sig = mob_sign_raw(bytes);
+            let e = verify_mobile_manifest_bytes(bytes, &sig, &pk).unwrap_err();
+            assert!(e.starts_with(expect_prefix), "expect {expect_prefix}, got: {e}");
+        };
+
+        // 错 schema / 缺平台 / harmony 缺 variants
+        check(mob_json_with(&[("schema", serde_json::json!("easymobile-ota-v2"))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms", serde_json::json!({}))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants", serde_json::json!([]))]), "OTA_FORMAT|");
+        // 错 appId / 缺 appId
+        check(mob_json_with(&[("platforms.harmony.appId", serde_json::json!("com.evil.app"))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.appId", serde_json::Value::Null)]), "OTA_FORMAT|");
+        // 非 https / sha 非法 / size=0 / versionCode=0 / 空 version / 空 abi
+        check(mob_json_with(&[("platforms.harmony.variants.0.url", serde_json::json!("http://easyssh.cn/a.hap"))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.sha256", serde_json::json!("zz"))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.size", serde_json::json!(0))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.versionCode", serde_json::json!(0))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.version", serde_json::json!(""))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.abi", serde_json::json!(""))]), "OTA_FORMAT|");
+        // channel / rolloutPercent / api
+        check(mob_json_with(&[("platforms.harmony.variants.0.channel", serde_json::json!("nightly"))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.rolloutPercent", serde_json::json!(101))]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.rolloutPercent", serde_json::Value::Null)]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.api", serde_json::Value::Null)]), "OTA_FORMAT|");
+        check(mob_json_with(&[("platforms.harmony.variants.0.api", serde_json::json!(0))]), "OTA_FORMAT|");
+
+        // 合法边界：rolloutPercent=0；未知字段忽略；只有 harmony 平台即可
+        let json = mob_json_with(&[
+            ("platforms.harmony.variants.0.rolloutPercent", serde_json::json!(0)),
+            ("unknownField", serde_json::json!({"x":1})),
+        ]);
+        let bytes = json.as_bytes();
+        assert!(verify_mobile_manifest_bytes(bytes, &mob_sign_raw(bytes), &pk).is_ok());
+    }
+
+    #[test]
+    fn mobile_validate_rejects_missing_required_field() {
+        // 缺必填字段（versionCode / size / rolloutPercent / sha256 / url）→ OTA_FORMAT
+        let pk = mob_pk();
+        for field in ["versionCode", "size", "rolloutPercent", "sha256", "url", "abi", "channel", "api", "version"] {
+            let json = mob_json_with(&[(&format!("platforms.harmony.variants.0.{field}"), serde_json::Value::Null)]);
+            let bytes = json.as_bytes();
+            let e = verify_mobile_manifest_bytes(bytes, &mob_sign_raw(bytes), &pk).unwrap_err();
+            assert!(e.starts_with("OTA_FORMAT|"), "missing {field}: got {e}");
+        }
+    }
+
+    #[test]
+    fn mobile_rollout_bucket_formula_and_threshold() {
+        // 固定向量：sha256("test-install:stable:5040000") 前 8 字节大端 % 100 = 98
+        assert_eq!(rollout_bucket("test-install", "stable", 5040000), 98);
+        for i in 0..200u32 {
+            let b = rollout_bucket(&format!("install-{i}"), "beta", 5040001);
+            assert!(b < 100, "bucket out of range: {b}");
+        }
+        assert!(!rollout_included("test-install", "stable", 5040000, 0));
+        assert!(!rollout_included("test-install", "stable", 5040000, 98));
+        assert!(rollout_included("test-install", "stable", 5040000, 99));
+        assert!(rollout_included("test-install", "stable", 5040000, 100));
+    }
+
+    #[test]
+    fn mobile_evaluate_api_abi_filters() {
+        // api：变体 20 > 设备 19 → 无适配变体
+        let m = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.api", serde_json::json!(20))]));
+        let e = mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap_err();
+        assert_eq!(e, "OTA_FORMAT|没有适配当前设备的更新变体");
+        // 设备 api 等于变体 api → 命中
+        let m = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.api", serde_json::json!(19))]));
+        let j = mob_parse_out(&mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap());
+        assert_eq!(j["updateAvailable"], true);
+        assert_eq!(j["api"], 19);
+
+        // 错 ABI（合法非空字符串，但固定只匹配 arm64-v8a）
+        let m = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.abi", serde_json::json!("armeabi-v7a"))]));
+        let e = mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap_err();
+        assert_eq!(e, "OTA_FORMAT|没有适配当前设备的更新变体");
+    }
+
+    #[test]
+    fn mobile_evaluate_same_or_older_returns_update_available_false() {
+        let m = mob_manifest(&mob_json_with(&[]));
+        // 同 versionCode
+        let out = mob_eval(&m, "5.4.0", 5_040_000, "stable", 19).unwrap();
+        assert!(!out.contains("test-install"), "installId leaked: {out}");
+        let j = mob_parse_out(&out);
+        assert_eq!(j["updateAvailable"], false);
+        assert_eq!(j["rolloutExcluded"], false);
+        assert_eq!(j["reason"], "upToDate");
+        assert_eq!(j["signatureVerified"], true);
+        assert_eq!(j["pubkeyFingerprint"], "949e8a210e041e46");
+        assert!(j["fetchedAt"].as_u64().unwrap() > 0);
+        // 旧 versionCode（清单比本机低）
+        let j = mob_parse_out(&mob_eval(&m, "5.5.0", 5_050_000, "stable", 19).unwrap());
+        assert_eq!(j["updateAvailable"], false);
+        // 当前 versionCode=0、版本名不低于 minVersion → 有更新
+        let j = mob_parse_out(&mob_eval(&m, "5.3.10", 0, "stable", 19).unwrap());
+        assert_eq!(j["updateAvailable"], true);
+    }
+
+    #[test]
+    fn mobile_evaluate_min_version_blocks_too_low_current() {
+        let m = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.minVersion", serde_json::json!("5.4.0"))]));
+        let e = mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap_err();
+        assert!(e.starts_with("OTA_VERSION|"), "got: {e}");
+        assert!(e.contains("当前版本低于最低可升级版本"), "got: {e}");
+        assert!(e.contains("官网"), "got: {e}");
+        // 当前版本不低于 minVersion → 正常有更新
+        let j = mob_parse_out(&mob_eval(&m, "5.4.0-beta", 5_031_000, "stable", 19).unwrap());
+        assert_eq!(j["updateAvailable"], true);
+        // 空 minVersion 视为无门槛
+        let m = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.minVersion", serde_json::json!(""))]));
+        let j = mob_parse_out(&mob_eval(&m, "1.0.0", 1, "stable", 19).unwrap());
+        assert_eq!(j["updateAvailable"], true);
+    }
+
+    #[test]
+    fn mobile_evaluate_rollout_exclusion() {
+        // test-install + stable + 5040000 桶 = 98
+        let m50 = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.rolloutPercent", serde_json::json!(50))]));
+        let out = mob_eval(&m50, "5.3.10", 5_031_000, "stable", 19).unwrap();
+        assert!(!out.contains("test-install"));
+        let j = mob_parse_out(&out);
+        assert_eq!(j["updateAvailable"], false);
+        assert_eq!(j["rolloutExcluded"], true);
+        assert_eq!(j["reason"], "rolloutExcluded");
+        // rolloutPercent=0 恒排除
+        let m0 = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.rolloutPercent", serde_json::json!(0))]));
+        let j = mob_parse_out(&mob_eval(&m0, "5.3.10", 5_031_000, "stable", 19).unwrap());
+        assert_eq!(j["rolloutExcluded"], true);
+        assert_eq!(j["updateAvailable"], false);
+        // 98 < 99 / 100 → 命中
+        let m99 = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.rolloutPercent", serde_json::json!(99))]));
+        let j = mob_parse_out(&mob_eval(&m99, "5.3.10", 5_031_000, "stable", 19).unwrap());
+        assert_eq!(j["updateAvailable"], true);
+        assert_eq!(j["rolloutExcluded"], false);
+        let m100 = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.rolloutPercent", serde_json::json!(100))]));
+        let j = mob_parse_out(&mob_eval(&m100, "5.3.10", 5_031_000, "stable", 19).unwrap());
+        assert_eq!(j["updateAvailable"], true);
+    }
+
+    #[test]
+    fn mobile_evaluate_channel_rules() {
+        // stable 请求只选 stable；beta 可接受 stable + beta，更高 versionCode 优先
+        let m = mob_manifest(&mob_json_with(&[(
+            "platforms.harmony.variants",
+            serde_json::json!([
+                {
+                    "version": "5.4.0", "versionCode": 5040000,
+                    "url": "https://easyssh.cn/ota/mobile/harmony/EasySSH-harmony-5.4.0-arm64-v8a.hap",
+                    "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                    "size": 9446314, "abi": "arm64-v8a", "api": 19, "channel": "stable",
+                    "minVersion": "5.3.10", "notes": "stable", "publishedAt": "2026-12-20T02:00:00Z",
+                    "rolloutPercent": 100
+                },
+                {
+                    "version": "5.4.1-beta.1", "versionCode": 5040101,
+                    "url": "https://easyssh.cn/ota/mobile/harmony/EasySSH-harmony-5.4.1-beta.1-arm64-v8a.hap",
+                    "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                    "size": 9447000, "abi": "arm64-v8a", "api": 19, "channel": "beta",
+                    "minVersion": "5.3.10", "notes": "beta", "publishedAt": "2026-12-20T02:00:00Z",
+                    "rolloutPercent": 100
+                }
+            ])
+        )]));
+        let j = mob_parse_out(&mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap());
+        assert_eq!(j["channel"], "stable");
+        assert_eq!(j["versionCode"], 5040000);
+        let j = mob_parse_out(&mob_eval(&m, "5.3.10", 5_031_000, "beta", 19).unwrap());
+        assert_eq!(j["channel"], "beta");
+        assert_eq!(j["versionCode"], 5040101);
+
+        // 同 versionCode：beta 请求优先 beta 变体；stable 请求只选 stable
+        let m = mob_manifest(&mob_json_with(&[(
+            "platforms.harmony.variants",
+            serde_json::json!([
+                {
+                    "version": "5.4.0", "versionCode": 5040000,
+                    "url": "https://easyssh.cn/ota/mobile/harmony/EasySSH-harmony-5.4.0-arm64-v8a.hap",
+                    "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                    "size": 9446314, "abi": "arm64-v8a", "api": 19, "channel": "beta",
+                    "minVersion": "5.3.10", "notes": "beta", "publishedAt": "2026-12-20T02:00:00Z",
+                    "rolloutPercent": 100
+                },
+                {
+                    "version": "5.4.0", "versionCode": 5040000,
+                    "url": "https://easyssh.cn/ota/mobile/harmony/EasySSH-harmony-5.4.0-arm64-v8a.hap",
+                    "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                    "size": 9446314, "abi": "arm64-v8a", "api": 19, "channel": "stable",
+                    "minVersion": "5.3.10", "notes": "stable", "publishedAt": "2026-12-20T02:00:00Z",
+                    "rolloutPercent": 100
+                }
+            ])
+        )]));
+        let j = mob_parse_out(&mob_eval(&m, "5.3.10", 5_031_000, "beta", 19).unwrap());
+        assert_eq!(j["channel"], "beta");
+        let j = mob_parse_out(&mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap());
+        assert_eq!(j["channel"], "stable");
+
+        // beta 请求在只有 stable 时接受 stable
+        let m = mob_manifest(&mob_json_with(&[]));
+        let j = mob_parse_out(&mob_eval(&m, "5.3.10", 5_031_000, "beta", 19).unwrap());
+        assert_eq!(j["channel"], "stable");
+        assert_eq!(j["updateAvailable"], true);
+
+        // 请求渠道非法 → OTA_ARG
+        let e = mob_eval(&m, "5.3.10", 5_031_000, "nightly", 19).unwrap_err();
+        assert!(e.starts_with("OTA_ARG|"), "got: {e}");
+        // 清单变体 channel 非法 → 校验阶段 OTA_FORMAT
+        let bad = mob_manifest(&mob_json_with(&[("platforms.harmony.variants.0.channel", serde_json::json!("nightly"))]));
+        let e = mob_eval(&bad, "5.3.10", 5_031_000, "stable", 19).unwrap_err();
+        assert!(e.starts_with("OTA_FORMAT|"), "got: {e}");
+    }
+
+    #[test]
+    fn mobile_evaluate_missing_platform_or_wrong_appid() {
+        // 只有 android 平台 → validate 通过，但 evaluate 取 harmony 失败
+        let json = mob_json_with(&[(
+            "platforms",
+            serde_json::json!({
+                "android": {
+                    "appId": "cn.easyssh.app",
+                    "variants": [{
+                        "version": "5.4.0", "versionCode": 5040000,
+                        "url": "https://easyssh.cn/ota/mobile/android/a.apk",
+                        "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                        "size": 16424347, "abi": "arm64-v8a", "minSdk": 26, "channel": "stable",
+                        "minVersion": "5.3.10", "notes": "android", "publishedAt": "2026-12-20T02:00:00Z",
+                        "rolloutPercent": 100
+                    }]
+                }
+            }),
+        )]);
+        let m = mob_manifest(&json);
+        let e = mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap_err();
+        assert!(e.starts_with("OTA_FORMAT|"), "got: {e}");
+
+        // 错 appId → OTA_FORMAT
+        let m = mob_manifest(&mob_json_with(&[("platforms.harmony.appId", serde_json::json!("com.evil.app"))]));
+        let e = mob_eval(&m, "5.3.10", 5_031_000, "stable", 19).unwrap_err();
+        assert!(e.starts_with("OTA_FORMAT|"), "got: {e}");
+    }
+
+    #[test]
+    fn mobile_args_validated_before_network() {
+        let e = validate_mobile_check_args("ftp://x/manifest.json", "id", "stable").unwrap_err();
+        assert!(e.starts_with("OTA_ARG|"), "got: {e}");
+        let e = validate_mobile_check_args("https://x/m.json", "id", "nightly").unwrap_err();
+        assert!(e.starts_with("OTA_ARG|"), "got: {e}");
+        let e = validate_mobile_check_args("https://x/m.json", "  ", "stable").unwrap_err();
+        assert!(e.starts_with("OTA_ARG|"), "got: {e}");
+        let (ch, install) = validate_mobile_check_args("https://x/m.json", " id-1 ", "beta").unwrap();
+        assert_eq!(ch, "beta");
+        assert_eq!(install, "id-1");
+    }
+
+    #[tokio::test]
+    async fn mobile_ota_check_mobile_rejects_bad_args_before_network() {
+        // 空 installId / 非法 channel 在联网前即返回 OTA_ARG（不发起请求）
+        let e = ota_check_mobile(
+            "https://example.invalid/ota/mobile/manifest.json".into(),
+            Some("5.3.10".into()),
+            Some(5_031_000.0),
+            "  ".into(),
+            "stable".into(),
+            19,
+        )
+        .await
+        .unwrap_err();
+        assert!(format!("{e:?}").contains("OTA_ARG"), "got: {e:?}");
+        let e = ota_check_mobile(
+            "https://example.invalid/ota/mobile/manifest.json".into(),
+            Some("5.3.10".into()),
+            Some(5_031_000.0),
+            "id".into(),
+            "nightly".into(),
+            19,
+        )
+        .await
+        .unwrap_err();
+        assert!(format!("{e:?}").contains("OTA_ARG"), "got: {e:?}");
     }
 }

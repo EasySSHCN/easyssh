@@ -32,7 +32,7 @@ function buildDom() {
     '<div id="paletteBox">' +
     '<input id="paletteInput" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" placeholder="搜索:会话 / 快捷命令 / 设置 / 视图动作…" autocomplete="off" spellcheck="false" />' +
     '<ul id="paletteList" role="listbox" aria-label="命令结果"></ul>' +
-    '<div id="paletteHint">↑↓ 选择 · Enter 执行 · Esc 关闭 · Ctrl+Shift+P 呼出</div>' +
+    '<div id="paletteHint">↑↓ 选择 · Enter 执行 · Esc 关闭 · Ctrl+K / Ctrl+Shift+P 呼出</div>' +
     '</div>';
   document.body.appendChild(overlay);
   input = overlay.querySelector('#paletteInput');
@@ -95,6 +95,21 @@ function runSplitAction(selector) {
   if (item) item.click();
 }
 
+/* 断开当前会话:主动断开 + 标记 userClosed 阻止自动重连(与 terminal.js closeTab:610 同语义)。
+ * 后续状态由 terminal.js onClosed(:1193)统一收口:写「[连接已断开 — 按回车重连]」+ 状态栏提示;
+ * 回车重连走 term.onData 断开分支(terminal.js:116-118 reconnectPane),不受 userClosed 影响。 */
+function disconnectCurrent() {
+  const t = tabs.get(activeId);
+  const pane = t && t.panes && t.panes[t.activePane];
+  if (!t || !pane || pane.mirror) { $('#statusBar').textContent = '当前没有可断开的会话窗格'; return; }
+  if (pane.disconnected || !pane.id) { $('#statusBar').textContent = '当前会话未连接,无需断开'; return; }
+  pane.userClosed = true; // 阻止自动重连(否则 onClosed 会走 scheduleAutoReconnect 分支)
+  clearInterval(pane._cdTimer); pane._cdTimer = null;
+  clearTimeout(pane._autoTimer); pane._autoTimer = null;
+  window.easyssh.disconnect(pane.id); // onClosed 收口:终端写断开提示 + 状态栏「已断开 — 按回车重连」
+  $('#statusBar').textContent = '已请求断开: ' + (t.name || pane.name || '');
+}
+
 function toggleUiTheme() {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
   document.documentElement.dataset.theme = next;
@@ -134,6 +149,7 @@ function collectItems() {
   for (const [p, label] of panels) items.push({ group: '设置', label, hint: '设置', run: () => openSettingsPanel(p) });
   /* 视图动作 */
   items.push({ group: '视图', label: '新建连接', hint: '', run: () => clickBtn('#btnNew') });
+  items.push({ group: '视图', label: '断开当前会话', hint: '连接建立后可断开,按回车重连', run: disconnectCurrent });
   items.push({ group: '视图', label: '打开 SFTP 文件传输', hint: '', run: () => clickBtn('#btnSftp') });
   items.push({ group: '视图', label: '打开本地端口转发', hint: '', run: () => clickBtn('#btnPf') });
   items.push({ group: '视图', label: '管理快捷命令(脚本库)', hint: '', run: () => clickBtn('#btnQuick') });
@@ -298,9 +314,11 @@ function closePalette() {
   if (overlay) overlay.classList.add('hidden');
 }
 
-/* 全局快捷键:Ctrl+Shift+P 呼出/再按切回 */
+/* 全局快捷键:Ctrl+K(M3 #3 主键)/Ctrl+Shift+P(v5 M4 原键,保留兼容) 呼出/再按切回 */
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) {
+  const isCS = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P');
+  const isCtrlK = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'k' || e.key === 'K');
+  if (isCS || isCtrlK) {
     e.preventDefault();
     e.stopPropagation();
     if (overlay && !overlay.classList.contains('hidden')) closePalette();

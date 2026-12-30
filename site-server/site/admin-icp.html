@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>页脚备案号设置 - EasySSH</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#0e1116;color:#d8dee6;display:flex;justify-content:center;padding:60px 20px;}
+.card{max-width:520px;width:100%;background:#161b22;border:1px solid #2b3442;border-radius:10px;padding:28px;}
+h1{font-size:18px;margin:0 0 18px;}
+label{display:block;font-size:13px;margin:14px 0 6px;color:#9fb0c0;}
+input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:9px 12px;background:#0e1116;color:#d8dee6;border:1px solid #2b3442;border-radius:6px;font:inherit;}
+.row{margin-top:10px;font-size:14px;}
+button{margin-top:20px;padding:10px 18px;background:#2f81f7;color:#fff;border:0;border-radius:6px;font:inherit;cursor:pointer;}
+#msg{margin-top:14px;font-size:13px;min-height:18px;}
+#msg.ok{color:#3fb950;}#msg.err{color:#f85149;}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>页脚备案号设置</h1>
+  <label>管理员用户名</label>
+  <input type="text" id="user" autocomplete="username">
+  <label>管理员密码</label>
+  <input type="password" id="pass" autocomplete="current-password">
+  <div class="row"><label style="display:inline;margin:0;"><input type="checkbox" id="show" style="vertical-align:-2px;"> 在页脚显示备案号</label></div>
+  <label>备案号文本（如 粤ICP备XXXXXXXX号-X）</label>
+  <input type="text" id="text" placeholder="留空则保留页面默认文案">
+  <button id="save">保存</button>
+  <div id="msg"></div>
+</div>
+<script>
+function cfg(){return fetch("/api/icp/config.php",{cache:"no-store"}).then(function(r){return r.json()});}
+cfg().then(function(c){
+  document.getElementById("show").checked = !!c.icpShow;
+  if (c.icpText) document.getElementById("text").value = c.icpText;
+}).catch(function(){});
+document.getElementById("save").onclick = function(){
+  var msg = document.getElementById("msg");
+  msg.className = ""; msg.textContent = "保存中…";
+  fetch("/api/icp/config.php",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({
+      user:document.getElementById("user").value,
+      pass:document.getElementById("pass").value,
+      icpShow:document.getElementById("show").checked,
+      icpText:document.getElementById("text").value
+    })
+  }).then(function(r){return r.json().then(function(j){return {s:r.status,j:j};});}).then(function(x){
+    if (x.s === 200 && x.j.ok) { msg.className="ok"; msg.textContent="已保存，全站页脚即时生效。"; }
+    else { msg.className="err"; msg.textContent = "失败(" + x.s + "): " + (x.j && x.j.message || "?"); }
+  }).catch(function(e){ msg.className="err"; msg.textContent="网络错误: " + e; });
+};
+</script>
+</body>
+</html>

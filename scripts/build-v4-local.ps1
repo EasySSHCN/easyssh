@@ -64,6 +64,15 @@ $stage = Join-Path $Root "dist\EasySSH-$Version"
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $exe (Join-Path $stage 'EasySSH.exe')
+# v5.4.1：打包前先脱敏主 exe，portable/update/zip/NSIS 均使用干净字节
+$scrubScript = Join-Path $PSScriptRoot 'desensitize-exe.ps1'
+$mainScrubOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scrubScript -ExePath (Join-Path $stage 'EasySSH.exe') | Out-String)
+$mainScrubRc = $LASTEXITCODE
+Write-Host $mainScrubOut.Trim()
+if ($mainScrubRc -ne 0 -or $mainScrubOut -notmatch 'SCRUB-RESULT=PASS') {
+    Write-Host '✗ 主 exe 脱敏失败，中止构建' -ForegroundColor Red
+    exit 1
+}
 
 # ---- 5. 打 zip + 单文件 portable exe + 官网同步产物 + SHA256 ----
 # 单文件版:裸 exe 改名即可(MSVC 构建已静态链接 WebView2Loader,无需任何伴随文件;
@@ -170,6 +179,14 @@ if (Test-Path (Join-Path $GwDir 'Cargo.toml')) {
     $gstage = Join-Path $Root "dist\EasySSH-gateway-$Version"
     Remove-Item $gstage -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $gstage | Out-Null
+    # v5.4.1：网关 exe 先脱敏，再复制到套件并在后续生成脱敏后 SHA256SUMS
+    $gwScrubOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scrubScript -ExePath $gbin.FullName | Out-String)
+    $gwScrubRc = $LASTEXITCODE
+    Write-Host $gwScrubOut.Trim()
+    if ($gwScrubRc -ne 0 -or $gwScrubOut -notmatch 'SCRUB-RESULT=PASS') {
+        Write-Host '✗ gateway exe 脱敏失败，中止构建' -ForegroundColor Red
+        exit 1
+    }
     Copy-Item $gbin.FullName (Join-Path $gstage $gbin.Name) -Force
     # Web 服务台套件（R-20261121-002）：从仓库同步申请/服务台页面与接口到 webconsole/，随套件交付
     $wcDir = Join-Path $GwDir 'deploy-gateway\webconsole'

@@ -224,7 +224,7 @@ foreach ($sf in $sumsFiles) {
     foreach ($ln in $lines) {
         if ($ln -match '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$') {
             $want = $Matches[1].ToLower(); $rel = $Matches[2]
-            $path = if ([System.IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $incoming $rel }
+            $path = if ([System.IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $sf.DirectoryName $rel }
             if (Test-Path -LiteralPath $path) {
                 $have = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
                 if ($have -ne $want) { $bad += "$rel 清单=$($want.Substring(0,16))… 实际=$($have.Substring(0,16))…" }

@@ -15,8 +15,8 @@ android {
         applicationId = "cn.easyssh.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5031000
-        versionName = "5.3.10"
+        versionCode = 5040200
+        versionName = "5.4.2"
         // UniFFI 桥（crates/easyssh-android → libeasyssh_android.so）由 build-rust.ps1 产出后拷入 jniLibs。
         ndk {
             // SIZE_TRIM：不打包 .so 调试符号

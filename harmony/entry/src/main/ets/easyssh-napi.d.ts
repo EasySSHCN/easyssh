@@ -94,6 +94,14 @@ declare module 'libeasyssh_napi.so' {
      *  错误前缀 OTA_ARG / OTA_NET / OTA_VERIFY */
     otaCheck(manifestUrl: string, curVersion: string | undefined,
       curVersionCode: number | undefined, pubkeyB64: string | undefined): Promise<string>;
+    /** 统一 mobile 清单（easymobile-ota-v1）检查：GET manifest + `.sig`，先验签原始字节再解析，
+     *  返回 JSON {ok,updateAvailable,rolloutExcluded,reason,...,signatureVerified,pubkeyFingerprint,fetchedAt}。
+     *  - curVersion/curVersionCode 缺省：回落 bridgeMod.version() 解析 / 0
+     *  - installId 仅用于灰度分桶（不回传）；channel 仅 stable/beta；apiVersion 为设备 sdkApiVersion
+     *  错误前缀 OTA_ARG / OTA_NET / OTA_FORMAT / OTA_SIG / OTA_VERSION */
+    otaCheckMobile(manifestUrl: string, curVersion: string | undefined,
+      curVersionCode: number | undefined, installId: string, channel: string,
+      apiVersion: number): Promise<string>;
     /** OTA：下载 HAP 到 {baseDir}/ota/（ArkTS 传 ctx.filesDir），流式 SHA256 校验，
      *  失败清理临时文件 → 返回本地绝对路径。
      *  onProgress 消息："p:<已收字节>:<总字节>"（总字节未知为 0） */

@@ -328,6 +328,26 @@
     <string name="ota_err_hash">Package checksum mismatch (download discarded)</string>
     <string name="ota_err_io">Local read/write failed</string>
     <string name="ota_err_unknown">Update failed</string>
+    <!-- ——— Unified mobile manifest OTA: fixed official source / auto-check / beta channel / retry / website download ——— -->
+    <string name="me_ota_official_source">Official update source: %1$s</string>
+    <string name="me_ota_auto_check_title">Automatic update checks</string>
+    <string name="me_ota_auto_check_desc">Automatically check for updates at startup using the selected frequency (default: daily).</string>
+    <string name="me_ota_auto_startup">Every launch</string>
+    <string name="me_ota_auto_daily">Daily</string>
+    <string name="me_ota_auto_weekly">Weekly</string>
+    <string name="me_ota_auto_off">Off</string>
+    <string name="me_ota_beta_channel">Beta channel</string>
+    <string name="me_ota_beta_channel_desc">Receive beta updates when enabled (stable by default).</string>
+    <string name="me_ota_rollout_excluded">This version is not in the current rollout</string>
+    <string name="me_ota_latest">You are on the latest version v%1$s</string>
+    <string name="me_ota_retry">Retry</string>
+    <string name="me_ota_manual_download">Download from website</string>
+    <string name="me_ota_manual_download_fail">No browser found; open %1$s manually</string>
+    <!-- ——— Delayed startup auto-check: global "new version available" dialog ——— -->
+    <string name="me_ota_notice_title">New version v%1$s available</string>
+    <string name="me_ota_notice_view">View update</string>
+    <string name="me_ota_notice_later">Later</string>
+    <string name="me_ota_notice_size">Package %1$s</string>
     <!-- C-01 / C-02: transfer queue queued state + master password (desktop-parity) -->
     <string name="queue_state_queued">Queued</string>
     <string name="me_masterpw_section">Master password (desktop parity)</string>

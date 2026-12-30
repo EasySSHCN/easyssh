@@ -6,12 +6,15 @@ import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +24,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import cn.easyssh.app.ui.ota.OtaAutoCheckPolicy
+import cn.easyssh.app.ui.ota.OtaChannel
+import java.util.UUID
 
 /**
  * 设置项 key 命名与 harmony 端 config 语义一致（snake_case），
@@ -42,16 +48,22 @@ object SettingsKeys {
     const val WEBDAV_USER = "webdav_user"
     const val WEBDAV_PASS_REF = "webdav_pass_ref" // 密码仅存 core 层派生密文引用
     const val OTA_MANIFEST_URL = "ota_manifest_url" // F-OTA 清单地址（About 页可改）
+    const val OTA_AUTO_CHECK_POLICY = "ota_auto_check_policy" // "startup" | "daily" | "weekly" | "off"
+    const val OTA_CHANNEL = "ota_channel"                     // "stable" | "beta"
+    const val OTA_LAST_CHECK_AT = "ota_last_check_at"         // epoch millis（Long，0=从未检查）
+    const val OTA_IGNORED_VERSION_CODE = "ota_ignored_version_code" // 用户忽略的 versionCode（Long，0=未忽略）
+    /** OTA 灰度分桶安装 ID（UUID；仅本机持久化，不入 WebDAV 同步集，由 otaInstallId() 惰性生成） */
+    const val OTA_INSTALL_ID = "ota_install_id"
     /** §6.1 下拉刷新=批量测活开关（默认关，省流量）；key 按需求单字面量命名，仅本地项不入 WebDAV 同步集 */
     const val HOST_LIST_PULL_TO_REFRESH = "hostList.pullToRefresh"
 }
 
 /**
- * OTA 清单默认地址（占位）：与鸿蒙 `OTA_MANIFEST_DEFAULT`
- * （harmony/entry/src/main/ets/pages/Me.ets）同构，仅目录区分 /ota/android/。
- * 发布侧 scripts/android-ota-publish.ps1 默认产出到 `${BaseUrl}manifest.json`。
+ * OTA 清单默认地址：统一 mobile 清单（《六项目手机端OTA方案》§2.1），
+ * 发布侧产出 `https://easyssh.cn/ota/mobile/manifest.json` 与分离的 `manifest.json.sig`。
+ * 旧地址 `https://ota.example.com/ota/android/manifest.json` 仅旧客户端使用，不再作为默认值。
  */
-const val OTA_MANIFEST_DEFAULT_URL = "https://ota.example.com/ota/android/manifest.json"
+const val OTA_MANIFEST_DEFAULT_URL = "https://easyssh.cn/ota/mobile/manifest.json"
 
 private val Context.easySshDataStore by preferencesDataStore(name = "easyssh_settings")
 
@@ -80,6 +92,14 @@ interface SettingsStore {
     val webdavUrl: StateFlow<String>
     val webdavUser: StateFlow<String>
     val otaManifestUrl: StateFlow<String>
+    /** OTA 自动检查策略："startup" | "daily" | "weekly" | "off"（默认 "daily"，非法值读/写均归一为默认） */
+    val otaAutoCheckPolicy: StateFlow<String>
+    /** OTA 渠道："stable" | "beta"（默认 "stable"，非法值读/写均归一为默认） */
+    val otaChannel: StateFlow<String>
+    /** 上次 OTA 自动检查时间（epoch millis，默认 0=从未检查） */
+    val otaLastCheckAt: StateFlow<Long>
+    /** 用户忽略的 OTA 版本 versionCode（默认 0=未忽略） */
+    val otaIgnoredVersionCode: StateFlow<Long>
 
     suspend fun setThemeMode(v: String)
     suspend fun setLanguage(v: String)
@@ -96,6 +116,18 @@ interface SettingsStore {
     suspend fun setWebdavUrl(v: String)
     suspend fun setWebdavUser(v: String)
     suspend fun setOtaManifestUrl(v: String)
+    /** 非法值归一为默认策略后落盘（不抛异常，保证存储始终为合法枚举 key） */
+    suspend fun setOtaAutoCheckPolicy(v: String)
+    /** 非法值归一为默认渠道后落盘（不抛异常，保证存储始终为合法枚举 key） */
+    suspend fun setOtaChannel(v: String)
+    suspend fun setOtaLastCheckAt(v: Long)
+    suspend fun setOtaIgnoredVersionCode(v: Long)
+    /**
+     * OTA 灰度分桶安装 ID（UUID 字符串，仅本机持久化，不入 WebDAV 同步）。
+     * Preferences 实现并发安全：首次缺失/为空时生成并写回 DataStore；读取/写入异常时
+     * 回退为本进程内稳定 UUID（不抛出、不崩溃）。InMemory 实现返回稳定的内存 UUID。
+     */
+    suspend fun otaInstallId(): String
 }
 
 class PreferencesSettingsStore(
@@ -105,9 +137,17 @@ class PreferencesSettingsStore(
 ) : SettingsStore {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val ds = context.applicationContext.easySshDataStore
+    /** OTA 安装 ID 首次生成的串行锁：并发首调只生成/写入一个 UUID */
+    private val otaInstallIdMutex = Mutex()
+    /** 进程内缓存（持锁访问）：正常时为已持久化值；持久化失败时为进程内回退 UUID */
+    private var cachedOtaInstallId: String? = null
 
     private fun str(key: String, def: String): StateFlow<String> =
         ds.data.map { it[stringPreferencesKey(key)] ?: def }
+            .stateIn(scope, SharingStarted.Eagerly, def)
+    /** 字符串读取并归一（枚举类设置项：未知/非法存储值回退默认） */
+    private fun normalizedStr(key: String, def: String, normalize: (String?) -> String): StateFlow<String> =
+        ds.data.map { normalize(it[stringPreferencesKey(key)]) }
             .stateIn(scope, SharingStarted.Eagerly, def)
     private fun bool(key: String, def: Boolean): StateFlow<Boolean> =
         ds.data.map { it[booleanPreferencesKey(key)] ?: def }
@@ -117,6 +157,10 @@ class PreferencesSettingsStore(
             .stateIn(scope, SharingStarted.Eagerly, def)
     private fun flt(key: String, def: Float): StateFlow<Float> =
         ds.data.map { it[floatPreferencesKey(key)] ?: def }
+            .stateIn(scope, SharingStarted.Eagerly, def)
+    /** Long 设置项（时间戳/versionCode）必须用 longPreferencesKey，避免 Float 精度丢失 */
+    private fun long(key: String, def: Long): StateFlow<Long> =
+        ds.data.map { it[longPreferencesKey(key)] ?: def }
             .stateIn(scope, SharingStarted.Eagerly, def)
 
     override val themeMode: StateFlow<String> = str(SettingsKeys.THEME_MODE, "dark")
@@ -161,10 +205,21 @@ class PreferencesSettingsStore(
     /** F-OTA：清单地址（About 页可改；默认占位，发布后填正式域名） */
     override val otaManifestUrl: StateFlow<String> = str(SettingsKeys.OTA_MANIFEST_URL, OTA_MANIFEST_DEFAULT_URL)
 
+    /** OTA 自动检查策略/渠道/检查时间/已忽略版本（§2.2/§2.3）；policy/channel 读取侧归一，未知值回退默认 */
+    override val otaAutoCheckPolicy: StateFlow<String> =
+        normalizedStr(SettingsKeys.OTA_AUTO_CHECK_POLICY, OtaAutoCheckPolicy.DEFAULT.key) {
+            OtaAutoCheckPolicy.normalize(it)
+        }
+    override val otaChannel: StateFlow<String> =
+        normalizedStr(SettingsKeys.OTA_CHANNEL, OtaChannel.DEFAULT.key) { OtaChannel.normalize(it) }
+    override val otaLastCheckAt: StateFlow<Long> = long(SettingsKeys.OTA_LAST_CHECK_AT, 0L)
+    override val otaIgnoredVersionCode: StateFlow<Long> = long(SettingsKeys.OTA_IGNORED_VERSION_CODE, 0L)
+
     private suspend fun putStr(key: String, v: String) { ds.edit { it[stringPreferencesKey(key)] = v } }
     private suspend fun putBool(key: String, v: Boolean) { ds.edit { it[booleanPreferencesKey(key)] = v } }
     private suspend fun putInt(key: String, v: Int) { ds.edit { it[floatPreferencesKey(key)] = v.toFloat() } }
     private suspend fun putFloat(key: String, v: Float) { ds.edit { it[floatPreferencesKey(key)] = v } }
+    private suspend fun putLong(key: String, v: Long) { ds.edit { it[longPreferencesKey(key)] = v } }
 
     override suspend fun setThemeMode(v: String) = putStr(SettingsKeys.THEME_MODE, v)
     override suspend fun setLanguage(v: String) = putStr(SettingsKeys.LANGUAGE, v)
@@ -190,6 +245,42 @@ class PreferencesSettingsStore(
     override suspend fun setWebdavUrl(v: String) = putStr(SettingsKeys.WEBDAV_URL, v)
     override suspend fun setWebdavUser(v: String) = putStr(SettingsKeys.WEBDAV_USER, v)
     override suspend fun setOtaManifestUrl(v: String) = putStr(SettingsKeys.OTA_MANIFEST_URL, v)
+
+    /** policy/channel 非法值归一为默认合法 key 后落盘（不抛异常）；Long 负值归一为 0 */
+    override suspend fun setOtaAutoCheckPolicy(v: String) =
+        putStr(SettingsKeys.OTA_AUTO_CHECK_POLICY, OtaAutoCheckPolicy.normalize(v))
+    override suspend fun setOtaChannel(v: String) =
+        putStr(SettingsKeys.OTA_CHANNEL, OtaChannel.normalize(v))
+    override suspend fun setOtaLastCheckAt(v: Long) = putLong(SettingsKeys.OTA_LAST_CHECK_AT, v.coerceAtLeast(0L))
+    override suspend fun setOtaIgnoredVersionCode(v: Long) = putLong(SettingsKeys.OTA_IGNORED_VERSION_CODE, v.coerceAtLeast(0L))
+
+    /** OTA 灰度安装 ID：读取 -> 缺失/空则 UUID 并写回；读写异常回退进程内稳定 UUID，不抛出 */
+    override suspend fun otaInstallId(): String = otaInstallIdMutex.withLock {
+        cachedOtaInstallId?.let { return@withLock it }
+        val key = stringPreferencesKey(SettingsKeys.OTA_INSTALL_ID)
+        val stored: String? = try {
+            ds.data.first()[key]?.trim()
+        } catch (e: Exception) {
+            // 读取失败不尝试写回（避免覆盖既有 ID），本进程固定使用一个回退 UUID
+            val fallback = UUID.randomUUID().toString()
+            cachedOtaInstallId = fallback
+            Log.w("EasySSHOta", "otaInstallId read failed; using in-process UUID", e)
+            return@withLock fallback
+        }
+        if (!stored.isNullOrEmpty()) {
+            cachedOtaInstallId = stored
+            return@withLock stored
+        }
+        val generated = UUID.randomUUID().toString()
+        try {
+            ds.edit { it[key] = generated }
+        } catch (e: Exception) {
+            // 写回失败同样不抛出：缓存本次生成值，进程内保持稳定（下次启动会重新尝试生成/持久化）
+            Log.w("EasySSHOta", "otaInstallId persist failed; using in-process UUID", e)
+        }
+        cachedOtaInstallId = generated
+        generated
+    }
 }
 
 /** 无 Context 场景（Preview/单测）的内存实现 */
@@ -209,6 +300,12 @@ class InMemorySettingsStore : SettingsStore {
     private val _webdavUrl = MutableStateFlow("")
     private val _webdavUser = MutableStateFlow("")
     private val _otaManifestUrl = MutableStateFlow(OTA_MANIFEST_DEFAULT_URL)
+    private val _otaAutoCheckPolicy = MutableStateFlow(OtaAutoCheckPolicy.DEFAULT.key)
+    private val _otaChannel = MutableStateFlow(OtaChannel.DEFAULT.key)
+    private val _otaLastCheckAt = MutableStateFlow(0L)
+    private val _otaIgnoredVersionCode = MutableStateFlow(0L)
+    /** InMemory 安装 ID：实例生命周期内稳定（每个 store 实例一个 UUID） */
+    private val memoryOtaInstallId: String = UUID.randomUUID().toString()
 
     override val themeMode: StateFlow<String> = _themeMode.asStateFlow()
     override val language: StateFlow<String> = _language.asStateFlow()
@@ -225,6 +322,10 @@ class InMemorySettingsStore : SettingsStore {
     override val webdavUrl: StateFlow<String> = _webdavUrl.asStateFlow()
     override val webdavUser: StateFlow<String> = _webdavUser.asStateFlow()
     override val otaManifestUrl: StateFlow<String> = _otaManifestUrl.asStateFlow()
+    override val otaAutoCheckPolicy: StateFlow<String> = _otaAutoCheckPolicy.asStateFlow()
+    override val otaChannel: StateFlow<String> = _otaChannel.asStateFlow()
+    override val otaLastCheckAt: StateFlow<Long> = _otaLastCheckAt.asStateFlow()
+    override val otaIgnoredVersionCode: StateFlow<Long> = _otaIgnoredVersionCode.asStateFlow()
 
     override suspend fun setThemeMode(v: String) { _themeMode.value = v }
     override suspend fun setLanguage(v: String) { _language.value = v }
@@ -241,4 +342,9 @@ class InMemorySettingsStore : SettingsStore {
     override suspend fun setWebdavUrl(v: String) { _webdavUrl.value = v }
     override suspend fun setWebdavUser(v: String) { _webdavUser.value = v }
     override suspend fun setOtaManifestUrl(v: String) { _otaManifestUrl.value = v }
+    override suspend fun setOtaAutoCheckPolicy(v: String) { _otaAutoCheckPolicy.value = OtaAutoCheckPolicy.normalize(v) }
+    override suspend fun setOtaChannel(v: String) { _otaChannel.value = OtaChannel.normalize(v) }
+    override suspend fun setOtaLastCheckAt(v: Long) { _otaLastCheckAt.value = v.coerceAtLeast(0L) }
+    override suspend fun setOtaIgnoredVersionCode(v: Long) { _otaIgnoredVersionCode.value = v.coerceAtLeast(0L) }
+    override suspend fun otaInstallId(): String = memoryOtaInstallId
 }

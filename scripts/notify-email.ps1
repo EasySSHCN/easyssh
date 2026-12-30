@@ -33,7 +33,7 @@ function Save-Outbox($s, $t) {
 
 function Send-Api($s, $t) {
     $url = $env:EASYSSH_MAIL_API_URL; $key = $env:EASYSSH_MAIL_API_KEY
-    # 默认通道:DPAPI 加密凭据(reqpool\mail-api.cred,机密禁止外泄)→ https://gz.trae.show/mail-api/v1/send
+    # 默认通道:DPAPI 加密凭据(reqpool\mail-api.cred,机密禁止外泄)→ MAILAPI_ENDPOINT(端点已按脱敏纪律占位,真值见服务器配置)
     $credFile = Join-Path $PSScriptRoot '..\reqpool\mail-api.cred'
     if (-not $url -and (Test-Path $credFile)) {
         try {

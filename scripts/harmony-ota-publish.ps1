@@ -28,6 +28,10 @@
 # 签名实现：纯 PowerShell（System.Numerics.BigInteger）Ed25519，无 openssl/python 依赖；
 # -SelfTest 跑 RFC 8032 §7.1 TEST 1 向量 + 自签自验，证明实现正确。
 #
+# 发布硬门禁（2026-12-19）：生成清单前强制调用 scripts\verify-hap-signature.ps1 -Hap <HapPath>，
+# 仅当输出含 HAP-SIGN-RESULT=PASS profile_type=release（exit=0）才继续；debug profile/验签失败/
+# 门禁脚本缺失一律终止且不产出 manifest，不提供绕过开关。
+#
 # 用法：
 #   # 0) 实现自检（发布机首次部署跑一次）
 #   powershell -ExecutionPolicy Bypass -File scripts\harmony-ota-publish.ps1 -SelfTest
@@ -318,6 +322,31 @@ function Get-Fingerprint([byte[]]$PubKey) {
     return (($d[0..7] | ForEach-Object { $_.ToString('x2') }) -join '')
 }
 
+# ============================ HAP release 硬门禁 ============================
+# 子进程调用 verify-hap-signature.ps1（该脚本用 exit 1/2/0，必须在子进程里跑，不能 dot-source）。
+# 调用运算符 + 数组参数；stderr 合并捕获；以退出码 + 精确 PASS 标记双判据；不传 -AllowDebug（无绕过）。
+function Invoke-HapReleaseGate([string]$HapFullPath) {
+    $gateScript = Join-Path $PSScriptRoot 'verify-hap-signature.ps1'
+    if (-not (Test-Path -LiteralPath $gateScript -PathType Leaf)) {
+        throw 'HAP 发布门禁失败：缺少 scripts/verify-hap-signature.ps1（无绕过开关）'
+    }
+    $gateArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $gateScript, '-Hap', $HapFullPath)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'   # verify 脚本/子进程 stderr 不得触发终止错误
+    try {
+        $text = (& powershell.exe @gateArgs 2>&1 | Out-String)
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    $hasPass = ([string]$text) -match 'HAP-SIGN-RESULT=PASS profile_type=release'
+    if ($rc -ne 0 -or -not $hasPass) {
+        $tail = ((($text -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 8) -join ' | ')
+        throw "HAP 发布门禁未通过（需 HAP-SIGN-RESULT=PASS profile_type=release；exit=$rc）: $tail"
+    }
+    Write-Host 'HAP 发布门禁通过: HAP-SIGN-RESULT=PASS profile_type=release'
+}
+
 # ============================ 自检（RFC 8032 §7.1 TEST 1） ============================
 function Invoke-SelfTest {
     Write-Host '[1/3] RFC 8032 §7.1 TEST 1（空消息）…'
@@ -389,6 +418,9 @@ try {
     $hapItem = Get-Item -LiteralPath $hapPath
     if ($hapItem.PSIsContainer) { throw "HAP 路径是目录: $hapPath" }
     if ($hapItem.Extension -ne '.hap') { Write-Warning "文件扩展名不是 .hap（$($hapItem.Extension)），继续按 HAP 处理" }
+
+    # --- 发布硬门禁：HAP 必须为 release profile 签名；debug/验签失败/脚本缺失一律终止且不产出清单 ---
+    Invoke-HapReleaseGate $hapPath
 
     # 版本缺省从 harmony/AppScope/app.json5 取，避免与打包实际版本脱节
     $appJson = Join-Path $root 'harmony\AppScope\app.json5'

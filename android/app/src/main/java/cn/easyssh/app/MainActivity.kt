@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.fragment.app.FragmentActivity
@@ -31,6 +32,8 @@ import cn.easyssh.app.bridge.ResumableTransferStore
 import cn.easyssh.app.ui.LocalPinManager
 import cn.easyssh.app.ui.LocalSecretKeyVault
 import cn.easyssh.app.ui.PreferencesSettingsStore
+import cn.easyssh.app.ui.ota.OtaAutoCheckRunner
+import cn.easyssh.app.ui.ota.OtaUpdateNotifier
 
 /**
  * EasySSH Android 单 Activity 组合根（接线完成，真实数据面全量注入）。
@@ -124,6 +127,16 @@ class MainActivity : FragmentActivity() {
                 ) {
                     EasySSHApp()
                 }
+            }
+        }
+
+        // OTA 自动检查：启动后延迟 10s 在 IO 线程执行（lifecycleScope：Activity 销毁即取消；
+        // 仅冷启 savedInstanceState == null 启动一次，避免配置变化/重建重复触发）
+        if (savedInstanceState == null) {
+            lifecycleScope.launch {
+                delay(10_000)
+                val notice = OtaAutoCheckRunner.runIfDue(settingsStore)
+                if (notice != null) OtaUpdateNotifier.pending.value = notice
             }
         }
     }

@@ -744,3 +744,24 @@
       .catch(function () { /* 版本数据缺失时静默跳过，不影响页面 */ });
   });
 })();
+
+/* ICP-FOOT-CONFIG 2026-12-15: 页脚备案号配置化（后台可设置，assets/data/site-config.json + api/icp/config.php） */
+(function () {
+  function icpApply(c) {
+    if (!c || typeof c !== "object") return;
+    var nodes = document.querySelectorAll(".footer-bottom span");
+    for (var i = 0; i < nodes.length; i++) {
+      var t = nodes[i].textContent || "";
+      if (t.indexOf("\u5907\u6848\u53f7\u5360\u4f4d") !== -1 || /ICP placeholder/i.test(t)) {
+        if (c.icpShow === false) { nodes[i].style.display = "none"; }
+        else if (c.icpText) { nodes[i].textContent = c.icpText; }
+      }
+    }
+  }
+  try {
+    fetch("/assets/data/site-config.json", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(icpApply)
+      .catch(function () {});
+  } catch (e) { /* 静默：配置缺失时保留页面原样 */ }
+})();

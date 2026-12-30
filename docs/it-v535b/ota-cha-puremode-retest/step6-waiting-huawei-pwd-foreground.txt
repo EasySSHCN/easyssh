@@ -1,0 +1,18 @@
+﻿time: 2026-12-20 09:28:30
+=== adb devices -l ===
+List of devices attached
+PQY0221128016894       device product:NOH-AN00 model:NOH_AN00 device:HWNOH transport_id:2
+
+=== dumpsys window | focus ===
+mCurrentFocus=Window{1dfe7c u0 com.huawei.appmarket/com.huawei.appgallery.systeminstalldistservice.riskcheck.ui.activity.InstallDistActivity}
+mFocusedApp=ActivityRecord{61f421c u0 com.huawei.appmarket/com.huawei.appgallery.systeminstalldistservice.riskcheck.ui.activity.InstallDistActivity t413}
+=== dumpsys power | wakefulness ===
+mWakefulness=Awake
+=== dumpsys package cn.easyssh.app ===
+versionCode=5040100 minSdk=26 targetSdk=34
+versionName=5.4.1
+=== appops REQUEST_INSTALL_PACKAGES ===
+REQUEST_INSTALL_PACKAGES: allow; time=+40s278ms ago
+=== screencap ===
+step6-waiting-huawei-pwd.png size = 0 bytes (secure window, 0B expected)
+=== UI text (step6-waiting-huawei-pwd.xml) ===

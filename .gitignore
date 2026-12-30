@@ -115,3 +115,14 @@ build-out.txt
 kotlinc-errors.txt
 __pycache__/
 *.pyc
+# 发布签名材料（私钥/证书/CSR）——仅本机，严禁入库
+CertS/
+
+evidence/
+coord/
+*.raw.log
+*.bak-prescrub-*
+*.bak-lead-release-*
+site-server/site/.backup-*/
+*.bak-gensums-*
+*.bak-2026*

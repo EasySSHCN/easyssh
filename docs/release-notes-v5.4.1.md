@@ -1,0 +1,3 @@
+- **移动端 OTA 统一升级链路（Android）**：新增 easymobile-ota-v1 统一清单（`/ota/mobile/manifest.json` + Ed25519 原始字节签名）；Android 固定官方更新源，新增启动自动检查（默认每天，可在设置改每次启动/每天/每周/关闭）、失败重试、下载进度与失败原因、APK 包名/签名证书/versionCode 安装前校验、FileProvider 系统安装器与官网手动下载。
+- **Windows 桌面版 5.4.1 同步发布**：与移动端统一版本号；桌面端沿用 5.3.10 功能与在线升级通道，配置/会话兼容。
+- **HarmonyOS 5.4.1**：统一 mobile 清单检查与官网下载提示，新增自动检查与频率设置；正式 HAP 的 release 签名证书待补，当前不进入线上 OTA 清单。

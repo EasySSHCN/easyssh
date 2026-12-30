@@ -856,6 +856,10 @@ internal open class UniffiVTableCallbackInterfaceTerminalEventCallback(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -920,7 +924,11 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_easyssh_android_fn_func_ota_check(`manifestUrl`: RustBuffer.ByValue,`currentVersion`: RustBuffer.ByValue,`currentVersionCode`: Long,
     ): Long
+    fun uniffi_easyssh_android_fn_func_ota_check_mobile(`manifestUrl`: RustBuffer.ByValue,`currentVersion`: RustBuffer.ByValue,`currentVersionCode`: Long,`installId`: RustBuffer.ByValue,`channel`: RustBuffer.ByValue,`supportedAbisCsv`: RustBuffer.ByValue,`minSdk`: Int,
+    ): Long
     fun uniffi_easyssh_android_fn_func_ota_download(`apkUrl`: RustBuffer.ByValue,`sha256`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,`onProgress`: Long,
+    ): Long
+    fun uniffi_easyssh_android_fn_func_ota_download_mobile(`apkUrl`: RustBuffer.ByValue,`sha256`: RustBuffer.ByValue,`size`: Long,`destDir`: RustBuffer.ByValue,`onProgress`: Long,
     ): Long
     fun uniffi_easyssh_android_fn_func_sftp_download(`session`: Pointer,`remotePath`: RustBuffer.ByValue,`localPath`: RustBuffer.ByValue,`maxBytes`: RustBuffer.ByValue,
     ): Long
@@ -1096,7 +1104,11 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_easyssh_android_checksum_func_ota_check(
     ): Short
+    fun uniffi_easyssh_android_checksum_func_ota_check_mobile(
+    ): Short
     fun uniffi_easyssh_android_checksum_func_ota_download(
+    ): Short
+    fun uniffi_easyssh_android_checksum_func_ota_download_mobile(
     ): Short
     fun uniffi_easyssh_android_checksum_func_sftp_download(
     ): Short
@@ -1203,7 +1215,13 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_easyssh_android_checksum_func_ota_check() != 39680.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_easyssh_android_checksum_func_ota_check_mobile() != 7905.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_easyssh_android_checksum_func_ota_download() != 48876.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_easyssh_android_checksum_func_ota_download_mobile() != 52948.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_easyssh_android_checksum_func_sftp_download() != 50155.toShort()) {
@@ -2576,6 +2594,30 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
     }
 
         /**
+         * 统一 mobile 清单检查（`easymobile-ota-v1` + 分离 `.sig` 原始字节验签）。
+         *
+         * 参数：`manifest_url`、当前版本名/versionCode、`install_id`（仅用于灰度分桶，不回传）、
+         * `channel`（`stable`/`beta`）、`supported_abis_csv`（按偏好顺序逗号分隔）、设备 `min_sdk`。
+         * 成功返回 JSON（`updateAvailable:true` 或 `updateAvailable:false` / `rolloutExcluded:true`）；
+         * 错误前缀：`OTA_ARG` / `OTA_PUBKEY` / `OTA_NET` / `OTA_FORMAT` / `OTA_SIG` / `OTA_VERSION`。
+         * 同版/旧版与灰度排除均为成功返回，不抛 `OTA_VERSION`。
+         */
+    @Throws(SshException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+     suspend fun `otaCheckMobile`(`manifestUrl`: kotlin.String, `currentVersion`: kotlin.String, `currentVersionCode`: kotlin.Long, `installId`: kotlin.String, `channel`: kotlin.String, `supportedAbisCsv`: kotlin.String, `minSdk`: kotlin.UInt) : kotlin.String {
+        return uniffiRustCallAsync(
+        UniffiLib.INSTANCE.uniffi_easyssh_android_fn_func_ota_check_mobile(FfiConverterString.lower(`manifestUrl`),FfiConverterString.lower(`currentVersion`),FfiConverterLong.lower(`currentVersionCode`),FfiConverterString.lower(`installId`),FfiConverterString.lower(`channel`),FfiConverterString.lower(`supportedAbisCsv`),FfiConverterUInt.lower(`minSdk`),),
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        SshException.ErrorHandler,
+    )
+    }
+
+        /**
          * 下载 APK 到 `dest_dir` 并做 SHA-256 校验，返回本地绝对路径。
          * `on_progress`：下载进度回调（received/total 字节；不需要进度时传空实现）。
          */
@@ -2584,6 +2626,25 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
      suspend fun `otaDownload`(`apkUrl`: kotlin.String, `sha256`: kotlin.String, `destDir`: kotlin.String, `onProgress`: OtaProgressCallback) : kotlin.String {
         return uniffiRustCallAsync(
         UniffiLib.INSTANCE.uniffi_easyssh_android_fn_func_ota_download(FfiConverterString.lower(`apkUrl`),FfiConverterString.lower(`sha256`),FfiConverterString.lower(`destDir`),FfiConverterTypeOtaProgressCallback.lower(`onProgress`),),
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        SshException.ErrorHandler,
+    )
+    }
+
+        /**
+         * 统一 mobile 下载：在旧 `ota_download` 流程上强制校验清单 `size`
+         * （Content-Length / 实际字节数 / 最终文件长度必须等于 `size`；不匹配删除临时与最终文件并返回 `OTA_HASH|`）。
+         */
+    @Throws(SshException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+     suspend fun `otaDownloadMobile`(`apkUrl`: kotlin.String, `sha256`: kotlin.String, `size`: kotlin.Long, `destDir`: kotlin.String, `onProgress`: OtaProgressCallback) : kotlin.String {
+        return uniffiRustCallAsync(
+        UniffiLib.INSTANCE.uniffi_easyssh_android_fn_func_ota_download_mobile(FfiConverterString.lower(`apkUrl`),FfiConverterString.lower(`sha256`),FfiConverterLong.lower(`size`),FfiConverterString.lower(`destDir`),FfiConverterTypeOtaProgressCallback.lower(`onProgress`),),
         { future, callback, continuation -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_poll_rust_buffer(future, callback, continuation) },
         { future, continuation -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_complete_rust_buffer(future, continuation) },
         { future -> UniffiLib.INSTANCE.ffi_easyssh_android_rust_future_free_rust_buffer(future) },

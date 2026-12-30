@@ -1,6 +1,7 @@
 package cn.easyssh.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -21,6 +23,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,13 +38,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import cn.easyssh.app.R
+import cn.easyssh.app.bridge.OtaInstaller
+import cn.easyssh.app.ui.ota.OtaUpdateNotifier
 import cn.easyssh.app.ui.ETextTabLabel
 import cn.easyssh.app.ui.pages.AboutScreen
 import cn.easyssh.app.ui.pages.AppearanceScreen
@@ -128,8 +135,59 @@ enum class MainTab(val route: String, val icon: ImageVector, val labelRes: Int) 
 fun EasySSHApp() {
     val settings = LocalSettingsStore.current
     val themeModeName by settings.themeMode.collectAsState()
+    val pendingNotice by OtaUpdateNotifier.pending.collectAsState()
+    val navController = rememberNavController()
+    // 锁屏流程优先：当前路由仍为 lock（未解锁）或尚未落路由时不弹全局更新提示，
+    // 待解锁进入主框架后再显示；pending 保留在 StateFlow 中不丢失。
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
     EasySSHTheme(mode = themeModeFromName(themeModeName)) {
-        EasySSHNavHost(navController = rememberNavController())
+        EasySSHNavHost(navController = navController)
+        pendingNotice?.let { notice ->
+            if (currentRoute != null && currentRoute != Routes.LOCK) {
+                AlertDialog(
+                    onDismissRequest = { OtaUpdateNotifier.pending.value = null },
+                    title = {
+                        EText(
+                            stringResource(R.string.me_ota_notice_title, notice.version),
+                            maxLines = 2,
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm)) {
+                            if (notice.notes.isNotBlank()) {
+                                EText(notice.notes, maxLines = 6, fontSize = 13.sp)
+                            }
+                            OtaInstaller.formatSize(notice.size)?.let { size ->
+                                EText(
+                                    stringResource(R.string.me_ota_notice_size, size),
+                                    maxLines = 1,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            OtaUpdateNotifier.pending.value = null
+                            navController.navigate(Routes.ME_ABOUT) { launchSingleTop = true }
+                        }) {
+                            EText(
+                                stringResource(R.string.me_ota_notice_view),
+                                maxLines = 1,
+                                color = LocalEasySshPalette.current.accent,
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { OtaUpdateNotifier.pending.value = null }) {
+                            EText(stringResource(R.string.me_ota_notice_later), maxLines = 1)
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 

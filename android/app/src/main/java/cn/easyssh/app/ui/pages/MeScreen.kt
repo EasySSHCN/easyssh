@@ -1,7 +1,11 @@
 package cn.easyssh.app.ui.pages
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,6 +74,8 @@ import cn.easyssh.app.ui.SettingRow
 import cn.easyssh.app.ui.SubPageScaffold
 import cn.easyssh.app.ui.ThemeMode
 import cn.easyssh.app.ui.themeModeFromName
+import cn.easyssh.app.ui.OTA_MANIFEST_DEFAULT_URL
+import cn.easyssh.app.ui.ota.OtaAutoCheckPolicy
 import cn.easyssh.app.ui.toStorageName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1386,14 +1392,16 @@ fun LanguageScreen(onBack: () -> Unit) {
 // ————————————————— 关于子页 —————————————————
 
 /**
- * OTA 清单已验签内容（`SshBridge.otaCheck` 回包 JSON 的 Kotlin 视图）。
- * 字段名与 `crates/easyssh-android/src/ota.rs::check` 的 JSON 逐字段对齐。
+ * OTA 统一 mobile 清单已验签内容（`SshBridge.otaCheckMobile` 回包 JSON 的 Kotlin 视图）。
+ * 字段名与 `crates/easyssh-android/src/ota.rs::check_mobile` 的 JSON 对齐
+ * （`url` / `size` / `publishedAt` 等；版本与灰度判定见 `updateAvailable` / `rolloutExcluded`）。
  */
 private data class OtaInfo(
     val version: String,
     val versionCode: Long,
     val apkUrl: String,
     val sha256: String,
+    val size: Long,
     val notes: String,
     val releaseDate: String,
     val signatureVerified: Boolean,
@@ -1401,19 +1409,20 @@ private data class OtaInfo(
 )
 
 /**
- * 关于：版本 / OTA 更新通道（清单地址）/ 检查更新 / 反馈 / 开源许可。
+ * 关于：版本 / OTA 更新通道 / 自动检查与 Beta 渠道 / 官网手动下载 / 反馈 / 开源许可。
  *
- * OTA 全链路（ad-ota 收尾接线；Rust 侧 crates/easyssh-android/src/ota.rs）：
- *   1) `SshBridge.otaCheck(manifestUrl, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)`
- *      → 拉清单 + Ed25519 验签 + **版本单调校验**（清单版本不高于本机 → `OTA_VERSION` 拒绝，
- *      旧清单即使签名合法也不得回放），回 JSON {version,versionCode,apkUrl,sha256,notes,
- *      releaseDate,signatureVerified,pubkeyFingerprint,currentVersion,currentVersionCode}；
- *   2) `versionCode > BuildConfig.VERSION_CODE` → 新版本对话框（版本 / 说明 / 大小 / 公钥指纹）；
- *   3) `SshBridge.otaDownload(apkUrl, sha256, filesDir/ota, onProgress)` → 流式下载 + SHA-256 校验；
+ * OTA 全链路（统一 mobile 清单，地址固定为 [OTA_MANIFEST_DEFAULT_URL]，不再允许用户编辑）：
+ *   1) `SshBridge.otaCheckMobile(OTA_MANIFEST_DEFAULT_URL, VERSION_NAME, VERSION_CODE,
+ *      otaInstallId, otaChannel, SUPPORTED_ABIS, SDK_INT)` → 拉清单 + 验签 + 渠道/ABI/minSdk 选择 +
+ *      **版本与灰度判定**：同版/旧版或灰度未命中均成功返回 `updateAvailable:false`
+ *      （灰度未命中另带 `rolloutExcluded:true`），不再走异常；
+ *   2) `updateAvailable:true` 时用清单 `url`/`sha256`/`size`/`notes`/`publishedAt` 构造 [OtaInfo]
+ *      → 新版本对话框（大小直接取清单 `size`，不再 HEAD 探测）；
+ *   3) `SshBridge.otaDownloadMobile(apkUrl, sha256, size, filesDir/ota, onProgress)`
+ *      → 流式下载 + SHA-256/长度校验；失败保留弹窗并内联展示错误，可「重试」；
  *   4) `OtaInstaller.install` → FileProvider → 系统安装器（未授予「安装未知应用」则先引导授权）。
  *
  * 错误统一按 Rust 的 `OTA_*` 前缀分类提示（[OtaError]）；验签/摘要失败绝不回落放行。
- * 清单地址存 SettingsStore（`ota_manifest_url`），默认占位与鸿蒙 `OTA_MANIFEST_DEFAULT` 同构。
  */
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
@@ -1422,15 +1431,17 @@ fun AboutScreen(onBack: () -> Unit) {
     val settings = LocalSettingsStore.current
     val scope = rememberCoroutineScope()
 
-    val manifestUrl by settings.otaManifestUrl.collectAsState()
-    var urlDraft by rememberSaveable(manifestUrl) { mutableStateOf(manifestUrl) }
+    val autoCheckPolicy by settings.otaAutoCheckPolicy.collectAsState()
+    val otaChannel by settings.otaChannel.collectAsState()
 
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<OtaInfo?>(null) }
-    var apkSize by remember { mutableStateOf<Long?>(null) }
+    /** 下载失败原因：保留新版本弹窗并内联展示，确认按钮转为「重试」 */
+    var downloadError by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var downloadedPath by remember { mutableStateOf<String?>(null) }
+    var downloadedVersionCode by remember { mutableStateOf(0L) }
     var permissionPrompt by remember { mutableStateOf(false) }
     // 进度从 Rust spawn_blocking 线程回调：只写 StateFlow（线程安全），UI 侧 collectAsState
     val progressFlow = remember { MutableStateFlow<Float?>(null) }
@@ -1454,8 +1465,8 @@ fun AboutScreen(onBack: () -> Unit) {
     }
 
     /** 拉起系统安装器；统一处理「需要授权未知来源」分支 */
-    fun installApk(path: String) {
-        when (val err = OtaInstaller.install(ctx, path)) {
+    fun installApk(path: String, expectedVersionCode: Long) {
+        when (val err = OtaInstaller.install(ctx, path, expectedVersionCode)) {
             null -> notice = true to ctx.getString(R.string.me_ota_dl_done)
             OtaInstaller.ERR_PERMISSION -> permissionPrompt = true
             else -> notice = false to ctx.getString(R.string.me_ota_install_fail, err)
@@ -1464,49 +1475,53 @@ fun AboutScreen(onBack: () -> Unit) {
 
     fun checkUpdate() {
         if (checking || downloading) return
-        val url = urlDraft.trim()
-        if (url.isEmpty()) {
-            notice = false to ctx.getString(R.string.ota_err_url_empty)
-            return
-        }
         checking = true
         notice = null
         updateInfo = null
-        apkSize = null
+        downloadError = null
         progressFlow.value = null
         scope.launch {
             try {
-                settings.setOtaManifestUrl(url) // 检查即记住本次地址
-                // 当前版本由 Kotlin 传入（BuildConfig），Rust 侧据此做版本单调校验（防旧清单回放）
+                // 统一 mobile 清单：地址固定官方源；当前版本/安装 ID/渠道/ABI/minSdk 均由 Kotlin 传入
                 val o = org.json.JSONObject(
-                    SshBridge.otaCheck(
-                        url,
+                    SshBridge.otaCheckMobile(
+                        OTA_MANIFEST_DEFAULT_URL,
                         BuildConfig.VERSION_NAME,
                         BuildConfig.VERSION_CODE.toLong(),
+                        settings.otaInstallId(),
+                        settings.otaChannel.value,
+                        Build.SUPPORTED_ABIS.joinToString(","),
+                        Build.VERSION.SDK_INT,
                     ),
                 )
                 if (!o.optBoolean("signatureVerified", false)) {
                     // fail closed：Rust 只在验签通过后回包；这里再兜一层，异常清单绝不进安装链路
                     notice = false to ctx.getString(R.string.ota_err_sig)
+                } else if (!o.optBoolean("updateAvailable", false)) {
+                    // 同版/旧版或灰度未命中均为成功结果（不再作为异常处理）
+                    notice = if (o.optBoolean("rolloutExcluded", false)) {
+                        true to ctx.getString(R.string.me_ota_rollout_excluded)
+                    } else {
+                        true to ctx.getString(R.string.me_ota_latest, BuildConfig.VERSION_NAME)
+                    }
                 } else {
                     val info = OtaInfo(
                         version = o.optString("version"),
                         versionCode = o.optLong("versionCode", 0L),
-                        apkUrl = o.optString("apkUrl"),
+                        apkUrl = o.optString("url"),
                         sha256 = o.optString("sha256"),
+                        size = o.optLong("size", 0L),
                         notes = o.optString("notes"),
-                        releaseDate = o.optString("releaseDate"),
+                        releaseDate = o.optString("publishedAt"),
                         signatureVerified = true,
                         pubkeyFingerprint = o.optString("pubkeyFingerprint"),
                     )
                     if (info.versionCode <= BuildConfig.VERSION_CODE.toLong()) {
-                        // 兜底：Rust 的版本单调校验（OTA_VERSION）已在前置拦截，正常走不到这里；
-                        // 保留一层纯 Kotlin 复核，防调用链被改动后静默放行。
-                        notice = true to ctx.getString(R.string.me_ota_up_to_date, BuildConfig.VERSION_NAME)
+                        // 兜底：Rust 已按 updateAvailable 判定；保留一层纯 Kotlin 复核，防调用链被改动后静默放行。
+                        notice = true to ctx.getString(R.string.me_ota_latest, BuildConfig.VERSION_NAME)
                     } else {
+                        // 安装包大小直接取已验签清单的 size（不再 HEAD 探测，不参与完整性判断）
                         updateInfo = info
-                        // 安装包大小仅作展示（HEAD Content-Length），不参与任何完整性判断
-                        apkSize = withContext(Dispatchers.IO) { OtaInstaller.probeApkSize(info.apkUrl) }
                     }
                 }
             } catch (e: Exception) {
@@ -1520,20 +1535,30 @@ fun AboutScreen(onBack: () -> Unit) {
         val info = updateInfo ?: return
         if (downloading) return
         downloading = true
+        downloadError = null
         progressFlow.value = 0f
         scope.launch {
             try {
                 val dir = OtaInstaller.destDir(ctx) // filesDir/ota，与 file_paths.xml 一致
-                val path = SshBridge.otaDownload(info.apkUrl, info.sha256, dir) { got, total ->
+                val path = SshBridge.otaDownloadMobile(
+                    info.apkUrl,
+                    info.sha256,
+                    info.size,
+                    dir,
+                ) { got, total ->
                     progressFlow.value =
                         if (total > 0L) (got.toDouble() / total.toDouble()).toFloat() else null
                 }
+                downloadedVersionCode = info.versionCode
                 downloadedPath = path
                 progressFlow.value = 1f
+                downloadError = null
                 updateInfo = null
-                installApk(path) // 摘要校验已过 → 直接拉起安装器
+                installApk(path, info.versionCode) // 摘要/长度校验已过 → 预检后拉起安装器
             } catch (e: Exception) {
-                notice = false to classify(e.message)
+                // 失败不关闭弹窗：错误内联展示，确认按钮变为「重试」
+                progressFlow.value = null
+                downloadError = classify(e.message)
             }
             downloading = false
         }
@@ -1553,7 +1578,7 @@ fun AboutScreen(onBack: () -> Unit) {
             )
             HorizontalDivider()
 
-            // —— OTA 更新通道 ——
+            // —— OTA 更新通道（统一 mobile 清单，地址固定官方源，不再提供用户可编辑的地址框） ——
             EText(
                 stringResource(R.string.me_ota_section),
                 maxLines = 1,
@@ -1561,48 +1586,25 @@ fun AboutScreen(onBack: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 color = p.accent,
             )
-            OutlinedTextField(
-                value = urlDraft,
-                onValueChange = { urlDraft = it },
-                singleLine = true,
-                label = { EText(stringResource(R.string.me_ota_manifest_url)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
             EText(
-                stringResource(R.string.me_ota_manifest_hint),
-                maxLines = 3,
+                stringResource(R.string.me_ota_official_source, OTA_MANIFEST_DEFAULT_URL),
+                maxLines = 2,
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingMd)) {
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            settings.setOtaManifestUrl(urlDraft.trim())
-                            notice = true to ctx.getString(R.string.me_ota_saved)
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(Dimens.BtnPrimaryHeight),
-                    enabled = !checking && !downloading,
-                ) {
-                    EText(stringResource(R.string.common_save), maxLines = 1)
-                }
-                Button(
-                    onClick = { checkUpdate() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(Dimens.BtnPrimaryHeight),
-                    shape = RoundedCornerShape(Dimens.ButtonRadius),
-                    enabled = !checking && !downloading,
-                ) {
-                    EText(
-                        if (checking) stringResource(R.string.me_checking)
-                        else stringResource(R.string.me_check_update),
-                        maxLines = 1,
-                    )
-                }
+            Button(
+                onClick = { checkUpdate() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Dimens.BtnPrimaryHeight),
+                shape = RoundedCornerShape(Dimens.ButtonRadius),
+                enabled = !checking && !downloading,
+            ) {
+                EText(
+                    if (checking) stringResource(R.string.me_checking)
+                    else stringResource(R.string.me_check_update),
+                    maxLines = 1,
+                )
             }
             notice?.let { (ok, msg) ->
                 EText(
@@ -1621,10 +1623,73 @@ fun AboutScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { installApk(path) }) {
+                    TextButton(onClick = { installApk(path, downloadedVersionCode) }) {
                         EText(stringResource(R.string.me_ota_install), maxLines = 1, color = p.accent)
                     }
                 }
+            }
+
+            // —— 自动检查频率（启动 / 每天 / 每周 / 关闭） ——
+            EText(
+                stringResource(R.string.me_ota_auto_check_title),
+                maxLines = 1,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = p.accent,
+            )
+            EText(
+                stringResource(R.string.me_ota_auto_check_desc),
+                maxLines = 3,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
+            ) {
+                OtaAutoCheckPolicy.values().forEach { policy ->
+                    val label = when (policy) {
+                        OtaAutoCheckPolicy.Startup -> stringResource(R.string.me_ota_auto_startup)
+                        OtaAutoCheckPolicy.Daily -> stringResource(R.string.me_ota_auto_daily)
+                        OtaAutoCheckPolicy.Weekly -> stringResource(R.string.me_ota_auto_weekly)
+                        OtaAutoCheckPolicy.Off -> stringResource(R.string.me_ota_auto_off)
+                    }
+                    FilterChip(
+                        selected = autoCheckPolicy == policy.key,
+                        onClick = { scope.launch { settings.setOtaAutoCheckPolicy(policy.key) } },
+                        label = { EText(label, maxLines = 1) },
+                    )
+                }
+            }
+            // —— beta 发布渠道 ——
+            SettingRow(
+                title = stringResource(R.string.me_ota_beta_channel),
+                subtitle = stringResource(R.string.me_ota_beta_channel_desc),
+                checked = otaChannel == "beta",
+                onCheckedChange = { on ->
+                    scope.launch { settings.setOtaChannel(if (on) "beta" else "stable") }
+                },
+            )
+            // —— 官网手动下载 ——
+            OutlinedButton(
+                onClick = {
+                    try {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://easyssh.cn/download.html"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    } catch (t: Throwable) {
+                        notice = false to ctx.getString(
+                            R.string.me_ota_manual_download_fail,
+                            "https://easyssh.cn/download.html",
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Dimens.BtnPrimaryHeight),
+            ) {
+                EText(stringResource(R.string.me_ota_manual_download), maxLines = 1)
             }
             HorizontalDivider()
 
@@ -1662,7 +1727,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             R.string.me_ota_meta,
                             info.versionCode,
                             info.releaseDate.ifBlank { "-" },
-                            OtaInstaller.formatSize(apkSize)
+                            OtaInstaller.formatSize(info.size)
                                 ?: stringResource(R.string.me_ota_size_unknown),
                         ),
                         maxLines = 3,
@@ -1679,6 +1744,14 @@ fun AboutScreen(onBack: () -> Unit) {
                             fontSize = 11.sp,
                             tabular = true,
                             color = p.success,
+                        )
+                    }
+                    downloadError?.let { err ->
+                        EText(
+                            text = err,
+                            maxLines = 4,
+                            fontSize = 12.sp,
+                            color = p.danger,
                         )
                     }
                     if (downloading) {
@@ -1700,10 +1773,19 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { startDownload() }, enabled = !downloading) {
+                TextButton(
+                    onClick = {
+                        downloadError = null
+                        startDownload()
+                    },
+                    enabled = !downloading,
+                ) {
                     EText(
-                        if (downloading) stringResource(R.string.me_ota_downloading_btn)
-                        else stringResource(R.string.me_ota_download),
+                        when {
+                            downloading -> stringResource(R.string.me_ota_downloading_btn)
+                            downloadError != null -> stringResource(R.string.me_ota_retry)
+                            else -> stringResource(R.string.me_ota_download)
+                        },
                         maxLines = 1,
                         color = p.accent,
                     )

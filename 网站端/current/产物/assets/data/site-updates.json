@@ -455,7 +455,7 @@
         },
         {
           "title": "v5.1.2 admin.html 新增图形验证码、找回密码、邮箱绑定功能并上线",
-          "detail": "新增 api/captcha/img.php(GD 生成 150×46 深色系 PNG,绿字+干扰线+噪点,剔除 0/O/1/I/l,base64 返回,验证码存服务端 data/ 一次性消费 10 分钟过期);feedback/common.php 增加邮件发送(fb_mail_send 直连 gz.trae.show/mail-api,POST /v1/send Bearer key,key 从本机 DPAPI 加密的 EasySSH-v5/reqpool/mail-api.cred 解出后配置到服务器 keys.php)、验证码存储与校验;feedback/admin.php 登录强制校验验证码,新增 forgot_request/forgot_reset(用户名+绑定邮箱匹配,统一响应防枚举,6 位码 15 分钟有效、60 秒重发、每小时 5 条、错 5 次作废,重置后 bcrypt 重存并吊销全部会话)、setemail_request/setemail_confirm(登录态操作,filter_var 格式校验,验证码确认绑定),keys.php 新增 admin_email 字段;admin.html 登录框加验证码与\"忘记密码?\"入口、管理栏加\"📧 邮箱设置\"按钮与弹窗,风格沿用现有 login-box/cpModal。scp 上传 4 个文件+一次性脚本注入服务器 keys.php 邮件配置,deploy.sh 部署后 7 项验证全过(验证码接口/登录拦截/防枚举/鉴权/页面/邮件通道实测发送成功/PHP 语法),DEPLOY-SECURITY.md 更新为 v5.1.1/v5.1.2。注意:找回密码需先在后台绑定邮箱(admin_email 初始为空)。"
+          "detail": "新增 api/captcha/img.php(GD 生成 150×46 深色系 PNG,绿字+干扰线+噪点,剔除 0/O/1/I/l,base64 返回,验证码存服务端 data/ 一次性消费 10 分钟过期);feedback/common.php 增加邮件发送(fb_mail_send 直连 MAILAPI_ENDPOINT（端点已按脱敏纪律占位，真值见服务器配置）,POST /v1/send Bearer key,key 从本机 DPAPI 加密的 EasySSH-v5/reqpool/mail-api.cred 解出后配置到服务器 keys.php)、验证码存储与校验;feedback/admin.php 登录强制校验验证码,新增 forgot_request/forgot_reset(用户名+绑定邮箱匹配,统一响应防枚举,6 位码 15 分钟有效、60 秒重发、每小时 5 条、错 5 次作废,重置后 bcrypt 重存并吊销全部会话)、setemail_request/setemail_confirm(登录态操作,filter_var 格式校验,验证码确认绑定),keys.php 新增 admin_email 字段;admin.html 登录框加验证码与\"忘记密码?\"入口、管理栏加\"📧 邮箱设置\"按钮与弹窗,风格沿用现有 login-box/cpModal。scp 上传 4 个文件+一次性脚本注入服务器 keys.php 邮件配置,deploy.sh 部署后 7 项验证全过(验证码接口/登录拦截/防枚举/鉴权/页面/邮件通道实测发送成功/PHP 语法),DEPLOY-SECURITY.md 更新为 v5.1.1/v5.1.2。注意:找回密码需先在后台绑定邮箱(admin_email 初始为空)。"
         },
         {
           "title": "三个后台弹窗统一增加右上角 X 关闭按钮",

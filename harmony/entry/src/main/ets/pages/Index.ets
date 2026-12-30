@@ -22,7 +22,14 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { EText } from '../common/EText';
 import { AppTheme } from '../common/Theme';
 import { getSecure } from '../common/securestore';
-import { t } from '../common/i18n';
+import { t, tf } from '../common/i18n';
+import bridgeMod from 'libeasyssh_napi.so';
+import {
+  OTA_AUTO_DELAY_MS, OTA_DOWNLOAD_PAGE, OTA_MANIFEST_DEFAULT, OTA_PREF_NAME,
+  otaGetApiVersion, otaGetAutoPolicy, otaGetChannel, otaGetCurrentVersion,
+  otaGetInstallId, otaGetLastCheckAt, otaIsAutoDue, otaIsRetryableError,
+  otaSetLastCheckAt, otaSleep, otaTruncateNotes
+} from '../common/otaAuto';
 import { HostList, HostRecord, newTemplate } from './HostList';
 import { HostEdit } from './HostEdit';
 import { Lock } from './Lock';
@@ -33,6 +40,18 @@ import { MePage } from './Me';
 
 const PREF_NAME: string = 'gateway_cfg';
 const TAG: string = 'easyssh-index';
+
+/** 自动检查返回的 mobile 清单 JSON（仅取弹窗/判断所需字段） */
+interface OtaAutoInfo {
+  signatureVerified?: boolean;
+  updateAvailable?: boolean;
+  rolloutExcluded?: boolean;
+  version?: string;
+  versionCode?: number;
+  notes?: string;
+  publishedAt?: string;
+  size?: number;
+}
 
 @Entry
 @Component
@@ -53,6 +72,13 @@ struct Index {
   @StorageProp('appThemeMode') themeMode: number = 0;
   @StorageProp('lock.relock') @Watch('onRelock') relockFlag: string = '0';
   private ctx: common.UIAbilityContext | null = null;
+  // OTA 启动自动检查：仅冷启调度一次；页面销毁清理定时器
+  private otaAutoScheduled: boolean = false;
+  private otaAutoRunning: boolean = false;
+  // 10s 到期时仍锁屏（或检查中途上锁）：保留 pending，解锁回调后按 policy 立即补一次到期检查
+  private otaAutoPending: boolean = false;
+  private otaDestroyed: boolean = false;
+  private otaTimer: number = -1;
 
   aboutToAppear(): void {
     this.ctx = getContext(this) as common.UIAbilityContext;
@@ -75,6 +101,156 @@ struct Index {
     }
     this.readBottomInset();
     this.ready = true;
+    this.scheduleOtaAutoCheck();
+  }
+
+  aboutToDisappear(): void {
+    this.otaDestroyed = true;
+    if (this.otaTimer >= 0) {
+      clearTimeout(this.otaTimer);
+      this.otaTimer = -1;
+    }
+  }
+
+  /** 启动后延迟 10s 自动检查 OTA（仅冷启一次；锁屏/销毁时不检查/不弹窗） */
+  private scheduleOtaAutoCheck(): void {
+    if (this.otaAutoScheduled || this.ctx === null) {
+      return;
+    }
+    this.otaAutoScheduled = true;
+    this.otaTimer = setTimeout(() => {
+      this.otaTimer = -1;
+      if (this.otaDestroyed) {
+        return;
+      }
+      if (this.locked) {
+        // 10s 到期仍锁屏：不绕过启动锁；保留 pending，由 Lock.onUnlocked 解锁后立即补查
+        this.otaAutoPending = true;
+        return;
+      }
+      this.runOtaAutoCheck();
+    }, OTA_AUTO_DELAY_MS);
+  }
+
+  /**
+   * 自动检查主流程：
+   * - 频率：startup 每次启动；daily 距上次≥24h；weekly≥7d；off 跳过；从未检查/时钟回拨视为到期；
+   * - 参数与 Me 手动检查同源（共享 common/otaAuto.ets）：固定官方源、me.ota.* 偏好、installId、channel、apiVersion；
+   * - 仅 `OTA_NET|` 错误重试（最多 3 次，1s/2s 退避）；SIG/FORMAT/VERSION/ARG 等永久错误不重试；
+   * - lastCheckAt 仅在成功检查（RPC 返回且 JSON 解析成功）后写入，失败不写；
+   * - 发现更新且未锁屏时 AlertDialog 提示，主按钮跳官网下载页（系统确认侧载）。
+   */
+  private async runOtaAutoCheck(): Promise<void> {
+    const ctx = this.ctx;
+    if (ctx === null || this.otaAutoRunning || this.otaDestroyed) {
+      return;
+    }
+    if (this.locked) {
+      this.otaAutoPending = true; // 未解锁不执行；解锁后由 onUnlocked 补查
+      return;
+    }
+    let prefs: preferences.Preferences;
+    try {
+      prefs = preferences.getPreferencesSync(ctx, { name: OTA_PREF_NAME });
+    } catch (e) {
+      hilog.warn(0, TAG, 'ota prefs fail: %{public}s', (e as Error).message);
+      return;
+    }
+    const policy = otaGetAutoPolicy(prefs);
+    if (!otaIsAutoDue(policy, otaGetLastCheckAt(prefs), Date.now())) {
+      return;
+    }
+    this.otaAutoRunning = true;
+    try {
+      const installId = otaGetInstallId(prefs);
+      if (installId.length === 0) {
+        return;
+      }
+      const channel = otaGetChannel(prefs);
+      const api = otaGetApiVersion();
+      const ver = otaGetCurrentVersion();
+      const curVer: string | undefined = ver.version.length > 0 ? ver.version : undefined;
+      const curCode: number | undefined = ver.code > 0 ? ver.code : undefined;
+      const backoffMs: number[] = [0, 1000, 2000];
+      let lastErr = '';
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+          await otaSleep(backoffMs[attempt]);
+        }
+        if (this.otaDestroyed) {
+          return;
+        }
+        if (this.locked) {
+          this.otaAutoPending = true; // 中途上锁：停止重试，解锁后再按 policy 判定
+          return;
+        }
+        try {
+          const raw: string = await bridgeMod.otaCheckMobile(
+            OTA_MANIFEST_DEFAULT, curVer, curCode, installId, channel, api);
+          const info = JSON.parse(raw) as OtaAutoInfo;
+          // 写 lastCheckAt 前再次校验验签标记：仅 signatureVerified===true 才算成功检查
+          if (info.signatureVerified !== true) {
+            hilog.warn(0, TAG, 'ota auto check response not signatureVerified; skip lastCheckAt');
+            return; // 不写时间、不弹窗、不重试
+          }
+          // 成功检查后才写 lastCheckAt（含已是最新/灰度未命中/发现更新）
+          otaSetLastCheckAt(prefs, Date.now());
+          if (info.updateAvailable === true) {
+            if (this.locked) {
+              this.otaAutoPending = true; // 已上锁不弹窗；解锁后按 policy 再判定
+            } else if (!this.otaDestroyed) {
+              this.showAutoUpdateDialog(info);
+            }
+          }
+          return;
+        } catch (e) {
+          const msg = `${(e as Error).message}`;
+          lastErr = msg;
+          if (!otaIsRetryableError(msg)) {
+            return; // 永久错误（SIG/FORMAT/VERSION/ARG 等）不重试、不写 lastCheckAt
+          }
+        }
+      }
+      hilog.warn(0, TAG, 'ota auto check failed after 3 attempts: %{public}s', lastErr);
+    } catch (e) {
+      hilog.warn(0, TAG, 'ota auto check error: %{public}s', (e as Error).message);
+    } finally {
+      this.otaAutoRunning = false;
+    }
+  }
+
+  /** 自动检查发现新版本：AlertDialog（标题/截断 notes/稍后 + 前往下载）；不展示命令行安装指引 */
+  private showAutoUpdateDialog(info: OtaAutoInfo): void {
+    const ver = info.version ? info.version : '';
+    const rawNotes = info.notes ? info.notes : '';
+    const notes = otaTruncateNotes(rawNotes, 400);
+    const ctx = this.ctx;
+    try {
+      AlertDialog.show({
+        title: tf('mobile.me.otaNewVersionTitle', [ver]),
+        message: notes.length > 0 ? notes : t('mobile.me.otaNotesLabel'),
+        primaryButton: {
+          value: t('mobile.me.otaGoDownload'),
+          action: () => {
+            // 重新上锁/页面销毁后不再响应（AlertDialog.show 无可靠关闭句柄，详见文档限制说明）
+            if (this.locked || this.otaDestroyed) {
+              return;
+            }
+            if (ctx !== null) {
+              ctx.openLink(OTA_DOWNLOAD_PAGE).catch(() => {
+              });
+            }
+          }
+        },
+        secondaryButton: {
+          value: t('mobile.me.otaLater'),
+          action: () => {
+          }
+        }
+      });
+    } catch (e) {
+      hilog.warn(0, TAG, 'ota dialog failed: %{public}s', (e as Error).message);
+    }
   }
 
   /** EntryAbility 回前台置位 'lock.relock' → 重新上锁 */
@@ -251,6 +427,11 @@ struct Index {
           Lock({
             onUnlocked: () => {
               this.locked = false;
+              // 10s 到期时仍锁屏（或检查中途上锁）的 pending 检查：解锁后立即按 policy 补一次
+              if (this.otaAutoPending && !this.otaDestroyed) {
+                this.otaAutoPending = false;
+                this.runOtaAutoCheck();
+              }
             }
           })
         }

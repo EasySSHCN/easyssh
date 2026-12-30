@@ -27,10 +27,16 @@ try {
     # R-20261120-009 口径确认: 本巡检按需求池 status 字段计数,与条目影响面目录无关——
     # 影响面含 EasySSH-gateway/ 的条目只要 status ∈ {记录,待开发} 且无 releaseVersion,
     # 即同样计入待开发计数与 pendingIds,无需单独分支（网关无独立版本号,随主版本发布）。
+    # 2026-12-15 LEAD 裁定 B 方案口径: 待发布计数只计 status=待开发 且无 releaseVersion;
+    # 纯「记录」类条目不绑 releaseVersion、不随版发布, 故不计入触发阈值, 仅单独打印数量核对。
     $pending = @($pool.items | Where-Object {
-        $_.status -in @('记录', '待开发') -and -not $_.PSObject.Properties['releaseVersion']
+        $_.status -eq '待开发' -and -not $_.PSObject.Properties['releaseVersion']
     })
-    Log "巡检:待开发记录 $($pending.Count) 条(口径=记录+待开发,均须无 releaseVersion;$(if ($pending.Count) { ($pending | ForEach-Object { $_.id }) -join ', ' } else { '无' }))"
+    $recordOnly = @($pool.items | Where-Object {
+        $_.status -eq '记录' -and -not $_.PSObject.Properties['releaseVersion']
+    })
+    Log "巡检:待开发 $($pending.Count) 条(计数口径;$(if ($pending.Count) { ($pending | ForEach-Object { $_.id }) -join ', ' } else { '无' }))"
+    Log "巡检:记录 $($recordOnly.Count) 条不计数(不绑 releaseVersion,不随版发布)"
 
     # 已有未处理的发布请求则不重复写;已作废(voided)的历史请求归档留档,不阻塞下一次触发
     if (Test-Path $FlagPath) {

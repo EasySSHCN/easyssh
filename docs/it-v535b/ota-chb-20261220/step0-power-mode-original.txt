@@ -1,0 +1,8 @@
+﻿Error! please input your mode value. 
+usage: power-shell setmode [<options>]
+setmode <power mode: (value is as below)> 
+  600  :  normal mode
+  601  :  power save mode
+  602  :  performance mode
+  603  :  extreme power save mode
+

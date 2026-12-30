@@ -1,0 +1,7 @@
+﻿Starting: Intent { act=android.settings.MANAGE_UNKNOWN_APP_SOURCES dat=package:cn.easyssh.app }
+Status: ok
+LaunchState: WARM
+Activity: com.android.settings/.Settings$ManageAppExternalSourcesActivity
+TotalTime: 140
+WaitTime: 143
+Complete

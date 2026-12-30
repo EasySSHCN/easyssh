@@ -94,17 +94,17 @@
           <tr style="border-bottom:1px solid var(--border);">
             <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);width:150px;">🤖 Android</td>
             <td style="padding:12px 10px;">
-              <a href="/ota/android/manifest.json" style="color:var(--c-accent,#34d399);font-weight:600;font-family:Consolas,monospace;font-size:13px;word-break:break-all;">检查更新（OTA 清单 manifest.json）</a>
-              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;">备选直链：<a href="/ota/android/EasySSH-android-5.3.10.apk" style="color:var(--c-accent,#34d399);word-break:break-all;">EasySSH-android-5.3.10.apk</a></div>
-<div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;word-break:break-all;">SHA256: 3cab7c37d8bfb7cad381f89fd1fdaae011891a9b24fc1567bee8f97472e910c3</div>
-              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">约 15.7 MB · release 签名版，安装需允许未知来源；升级入口 /ota/android/manifest.json</div>
+              <a href="/ota/mobile/manifest.json" style="color:var(--c-accent,#34d399);font-weight:600;font-family:Consolas,monospace;font-size:13px;word-break:break-all;">检查更新（统一 OTA 清单 manifest.json）</a>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;">直链（stable 5.4.1）：<a href="/ota/mobile/android/EasySSH-android-5.4.1-stable-5040100-4fd0f61f.apk" style="color:var(--c-accent,#34d399);word-break:break-all;">EasySSH-android-5.4.1-stable-5040100-4fd0f61f.apk</a></div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;word-break:break-all;">SHA256: 4fd0f61f675fe629c3d52e5cd127b94d85f5dea2292bacca2c60cdd9e27ba697</div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">约 15.77 MB（16,532,779 B）· release 签名版（证书 SHA-256 6616979d…c475），安装需允许未知来源；stable 5.4.1 通过统一 OTA 清单分发（/ota/mobile/manifest.json），beta 渠道在应用内开启后可见；旧版客户端继续使用 /ota/android/manifest.json</div>
             </td>
           </tr>
           <tr style="border-bottom:1px solid var(--border);">
             <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);">📱 HarmonyOS</td>
             <td style="padding:12px 10px;">
-              暂不提供下载（签名升级中）
-              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">鸿蒙版暂停提供：当前包为调试签名（device-ids 白名单），普通设备不可安装；待正式证书重签后恢复</div>
+              HarmonyOS 5.4.1：release 模式构建完成，正式签名待补，暂不提供下载
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">5.4.1 release 模式 HAP 已归档；当前包仍为调试签名（device-ids 白名单），普通设备不可安装；待 AGC release 证书/Profile 重签并通过 release 验签后开放</div>
             </td>
           </tr>
         </table>

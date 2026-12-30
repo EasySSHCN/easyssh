@@ -1,0 +1,13 @@
+﻿WAITING_FOR_LB
+generated_at: 2026-12-20 09:28:06 +08:00 (password-page snapshot)
+front: com.huawei.hwid/com.huawei.hms.runtimekit.stub.HMSKitStandardC2NETransparentActivity1
+screen: Huawei ID password input page (secure window; screencap 0 bytes)
+device: online PQY0221128016894 (NOH-AN00), mWakefulness=Awake, mDreamingLockscreen=false (unlocked)
+screen_off_timeout: 2147483647
+app_at_that_time: cn.easyssh.app 5.4.0 / 5040000
+REQUEST_INSTALL_PACKAGES: allow (was enabled for this window; to restore OFF in cleanup)
+evidence: step6-waiting-huawei-pwd.xml (password field redacted), step6-waiting-huawei-pwd-foreground.txt, step6-waiting-huawei-pwd.png (0 bytes, secure window)
+
+NOTE-1: subagent did NOT enter/guess/read any credential; did NOT tap 确定/取消/返回/电源 after reaching the password page.
+NOTE-2: during the wait, the flow advanced externally (not by this subagent): 09:28:30 package cn.easyssh.app = 5.4.1 / 5040100 (lastUpdateTime 2026-12-20 09:28:30); 09:28:46 focus InstallDistActivity showing "安装成功" (and a "建议开启增强防护 [开启]" prompt which was NOT clicked).
+NOTE-3: next steps await parent message: verify launch of 5.4.1/5040100 + screenshots/logs + cleanup (restore unknown-sources OFF, force-stop, pm clear, HOME, keep 5.4.1 installed, unlocked launcher, leave PureMode untouched).

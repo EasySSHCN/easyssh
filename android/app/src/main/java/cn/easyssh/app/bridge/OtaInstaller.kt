@@ -2,6 +2,8 @@ package cn.easyssh.app.bridge
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -10,6 +12,7 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /**
  * 安卓 OTA 安装落地（F-OTA 收尾）。
@@ -34,6 +37,13 @@ object OtaInstaller {
 
     /** [install] 返回值：未授予「安装未知应用」权限 */
     const val ERR_PERMISSION = "NEED_INSTALL_PERMISSION"
+
+    /** OTA 安装包必须使用的 applicationId */
+    const val EXPECTED_PACKAGE = "cn.easyssh.app"
+
+    /** release 签名证书 SHA-256（小写十六进制） */
+    const val EXPECTED_SIGNING_SHA256 =
+        "6616979daf2c67758c64b4cdb597f0754a895b702dda474d4fe58a8a5886c475"
 
     private const val TAG = "easyssh-ota"
 
@@ -93,14 +103,112 @@ object OtaInstaller {
         return false
     }
 
+    /** 读取当前已安装版本；失败返回 null，供安装预检 fail-closed。 */
+    private fun installedVersionCodeOrNull(context: Context): Long? = try {
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+    } catch (t: Throwable) {
+        android.util.Log.w(TAG, "installed version code read failed")
+        null
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { b -> (b.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+    /**
+     * 安装前 APK 元数据预检（fail-closed）。
+     *
+     * 校验顺序：包名 → APK 内实际 versionCode 与清单一致且严格高于已装版本 → 签名证书指纹。
+     * API 28+ 读取 signingInfo.apkContentsSigners；API 26–27 读取 signatures。
+     * 任一解析/提取失败或证书不匹配均在拉起系统安装器前返回明确错误。
+     *
+     * @return null = 校验通过；否则为人类可读错误原因
+     */
+    @Suppress("DEPRECATION")
+    fun verifyApkMetadata(
+        context: Context,
+        apkPath: String,
+        expectedVersionCode: Long,
+    ): String? {
+        if (expectedVersionCode <= 0L) return "APK 版本校验失败：清单 versionCode 无效"
+
+        val info = try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            context.packageManager.getPackageArchiveInfo(apkPath, flags)
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "APK metadata parse failed")
+            null
+        } ?: return "APK 元数据解析失败：无法读取安装包信息"
+
+        val packageName = info.packageName.orEmpty()
+        if (packageName.isBlank()) return "APK 包名校验失败：未读取到包名"
+        if (packageName != EXPECTED_PACKAGE) {
+            return "APK 包名校验失败：包名必须为 $EXPECTED_PACKAGE，实际为 $packageName"
+        }
+
+        val actualVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            info.versionCode.toLong()
+        }
+        if (actualVersionCode != expectedVersionCode) {
+            return "APK 版本校验失败：APK 实际 versionCode=$actualVersionCode，" +
+                "清单期望 versionCode=$expectedVersionCode"
+        }
+        val installedVersionCode = installedVersionCodeOrNull(context)
+            ?: return "读取当前已安装版本失败，已停止安装"
+        if (actualVersionCode <= installedVersionCode) {
+            return "APK 版本校验失败：APK versionCode=$actualVersionCode " +
+                "不高于当前已安装版本=$installedVersionCode"
+        }
+
+        val signatures: Array<out Signature>? = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners
+            } else {
+                info.signatures
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "APK signing certificate extraction failed")
+            return "APK 签名证书提取失败"
+        }
+        if (signatures.isNullOrEmpty()) return "APK 签名校验失败：未读取到签名证书"
+        if (signatures.size != 1) {
+            return "APK 签名校验失败：检测到多个签名证书，与单一发布证书不匹配"
+        }
+        val actualSha256 = try {
+            sha256Hex(signatures[0].toByteArray()).lowercase()
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "APK signing certificate digest failed")
+            return "APK 签名证书指纹提取失败"
+        }
+        if (actualSha256.isBlank()) return "APK 签名证书指纹提取失败"
+        if (!actualSha256.equals(EXPECTED_SIGNING_SHA256, ignoreCase = true)) {
+            return "APK 签名校验失败：证书指纹不匹配（实际 $actualSha256）"
+        }
+        return null
+    }
+
     /**
      * 拉起系统安装器。
      * @return null = 已成功发起；否则为错误原因（[ERR_PERMISSION] 表示需先授权）
      */
-    fun install(context: Context, apkPath: String): String? {
+    fun install(context: Context, apkPath: String, expectedVersionCode: Long): String? {
         val f = File(apkPath)
         if (!f.isFile) return "APK 文件不存在: $apkPath"
         if (f.length() <= 0L) return "APK 文件为空: $apkPath"
+        verifyApkMetadata(context, apkPath, expectedVersionCode)?.let { return it }
         if (!canInstall(context)) return ERR_PERMISSION
         val uri: Uri = try {
             FileProvider.getUriForFile(context, authority(context), f)

@@ -9,7 +9,9 @@ import uniffi.easyssh_android.TerminalEventCallback
 import uniffi.easyssh_android.keyGenerate as rustKeyGenerate
 import uniffi.easyssh_android.knockFire as rustKnockFire
 import uniffi.easyssh_android.otaCheck as rustOtaCheck
+import uniffi.easyssh_android.otaCheckMobile as rustOtaCheckMobile
 import uniffi.easyssh_android.otaDownload as rustOtaDownload
+import uniffi.easyssh_android.otaDownloadMobile as rustOtaDownloadMobile
 import uniffi.easyssh_android.sftpDownload
 import uniffi.easyssh_android.sftpDownloadDir as rustSftpDownloadDir
 import uniffi.easyssh_android.sftpDownloadResumable as rustSftpDownloadResumable
@@ -402,6 +404,86 @@ object SshBridge {
             }
         }
         return rustOtaDownload(apkUrl.trim(), sha256.trim(), destDir, cb)
+    }
+
+    // ---------------- 统一 mobile 清单 OTA（§2.1；旧 otaCheck/otaDownload 保持给旧流程） ----------------
+
+    /** 日志脱敏：去掉 userinfo/query/fragment，只保留 scheme://host[:port]/path，限长 120 */
+    private fun redactOtaUrl(raw: String): String {
+        val noQuery = raw.substringBefore('?').substringBefore('#')
+        val schemeEnd = noQuery.indexOf("://")
+        if (schemeEnd < 0) return noQuery.take(120)
+        val scheme = noQuery.substring(0, schemeEnd + 3)
+        val rest = noQuery.substring(schemeEnd + 3)
+        val slash = rest.indexOf('/')
+        val authority = if (slash >= 0) rest.substring(0, slash) else rest
+        val path = if (slash >= 0) rest.substring(slash) else ""
+        val hostPort = if (authority.contains('@')) authority.substringAfterLast('@') else authority
+        return (scheme + hostPort + path).take(120)
+    }
+
+    /**
+     * 统一 mobile 清单检查（`easymobile-ota-v1` + 分离 `.sig` 原始字节验签；参数与返回 JSON 语义见
+     * crates/easyssh-android/src/lib.rs::ota_check_mobile 与 ota.rs::check_mobile）。
+     *
+     * [installId] 仅用于灰度分桶，**不写入日志、不回传**；[channel] 取 stable/beta；
+     * [supportedAbisCsv] 按偏好顺序逗号分隔；[minSdk] 转 UInt 传给 Rust（u32）。
+     * 失败抛 SshException，前缀 OTA_ARG / OTA_PUBKEY / OTA_NET / OTA_FORMAT / OTA_SIG / OTA_VERSION。
+     */
+    suspend fun otaCheckMobile(
+        manifestUrl: String,
+        currentVersion: String,
+        currentVersionCode: Long,
+        installId: String,
+        channel: String,
+        supportedAbisCsv: String,
+        minSdk: Int,
+    ): String {
+        val url = manifestUrl.trim()
+        android.util.Log.i(
+            TAG,
+            "otaCheckMobile url=${redactOtaUrl(url)} cur=$currentVersion/$currentVersionCode channel=$channel",
+        )
+        return rustOtaCheckMobile(
+            url,
+            currentVersion,
+            currentVersionCode,
+            installId,
+            channel,
+            supportedAbisCsv,
+            minSdk.toUInt(),
+        )
+    }
+
+    /**
+     * 统一 mobile 下载：在旧下载流程上强制校验清单 `size`（Content-Length/实际字节/最终文件长度
+     * 必须等于 [size]；不匹配删除临时与最终文件并返回 `OTA_HASH|`）。
+     *
+     * - [size] <= 0 视为非法参数，直接抛 `IllegalArgumentException("OTA_ARG|...")`
+     *   （与 Rust 侧 `OTA_ARG|` 错误前缀同型，调用方按 OtaError 分类即可，不进入下载）。
+     * - [onProgress] 与旧 [otaDownload] 同型：在 Rust 线程回调、异常吞掉不穿回 Rust。
+     * Rust 侧失败抛 SshException，前缀 OTA_ARG / OTA_NET / OTA_HASH / OTA_IO。
+     */
+    suspend fun otaDownloadMobile(
+        apkUrl: String,
+        sha256: String,
+        size: Long,
+        destDir: String,
+        onProgress: ((Long, Long) -> Unit)? = null,
+    ): String {
+        if (size <= 0L) throw IllegalArgumentException("OTA_ARG|更新包大小非法: $size")
+        val cb = object : OtaProgressCallback {
+            override fun onProgress(received: ULong, total: ULong) {
+                val sink = onProgress ?: return
+                try {
+                    sink(received.toLong(), total.toLong())
+                } catch (t: Throwable) {
+                    // 回调异常绝不能穿回 Rust（会打断下载 goroutine 语义）
+                    android.util.Log.w(TAG, "ota mobile progress callback threw: ${t.message}")
+                }
+            }
+        }
+        return rustOtaDownloadMobile(apkUrl.trim(), sha256.trim(), size, destDir, cb)
     }
 
     // ---------------- 2.3 网关隧道 ----------------

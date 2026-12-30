@@ -44,7 +44,8 @@ function Fail {
 if ($SkipSmoke) {
     Write-Host '⚠ --skip-smoke：已跳过冒烟门禁（仅限应急发布，已在执行记录留痕）' -ForegroundColor Yellow
     Write-GateLog '冒烟门禁' '已跳过' '调用方显式指定 skip-smoke（应急发布）'
-    return
+    $global:LASTEXITCODE = 0
+    exit 0
 }
 
 Write-Host "==> 冒烟门禁(v$Version)..."

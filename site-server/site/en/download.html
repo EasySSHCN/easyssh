@@ -87,6 +87,29 @@
         <div class="dl-card" id="dl-card-source"></div>
       </div>
 
+      <!-- MOBILE-DL-5.4.1 (proposed; apply only after stable 5.4.1 is approved & deployed) -->
+      <h2 class="prose" id="mobile" style="margin-top:48px;"># Mobile Downloads (Android / HarmonyOS)</h2>
+      <div style="max-width:900px;margin-top:16px;">
+        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);width:150px;">🤖 Android</td>
+            <td style="padding:12px 10px;">
+              <a href="/ota/mobile/manifest.json" style="color:var(--c-accent,#34d399);font-weight:600;font-family:Consolas,monospace;font-size:13px;word-break:break-all;">Check for updates (unified OTA manifest manifest.json)</a>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;">Direct link (stable 5.4.1): <a href="/ota/mobile/android/EasySSH-android-5.4.1-stable-5040100-4fd0f61f.apk" style="color:var(--c-accent,#34d399);word-break:break-all;">EasySSH-android-5.4.1-stable-5040100-4fd0f61f.apk</a></div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:4px;word-break:break-all;">SHA256: 4fd0f61f675fe629c3d52e5cd127b94d85f5dea2292bacca2c60cdd9e27ba697</div>
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">~15.77 MB (16,532,779 B) · release-signed (certificate SHA-256 6616979d…c475); allow installation from unknown sources. Stable 5.4.1 is delivered through the unified OTA manifest (/ota/mobile/manifest.json); the beta channel is visible after enabling it in the app. Legacy clients keep using /ota/android/manifest.json</div>
+            </td>
+          </tr>
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:12px 10px;white-space:nowrap;color:var(--c-text-dim);">📱 HarmonyOS</td>
+            <td style="padding:12px 10px;">
+              HarmonyOS 5.4.1: release-mode build completed; formal signing pending, not available for download yet
+              <div style="font-size:12px;color:var(--c-text-dim);margin-top:2px;">The 5.4.1 release-mode HAP is archived; it is still debug-signed with a device-ID allowlist and cannot be installed on regular devices. Downloads will open after re-signing with an AGC release certificate/profile and passing release verification.</div>
+            </td>
+          </tr>
+        </table>
+      </div>
+
 <!-- v5.0.0 stable section (replaced the v4 section on 2026-11-03) -->
       <h2 class="prose" style="margin-top:48px;"># New v5 Engine, All-New Experience (Rust + WebView2 Stable)</h2>
       <div class="prose" style="margin-top:8px;color:var(--c-text-dim);max-width:720px;">
