@@ -224,7 +224,9 @@ function npBuildDom() {
     '<button class="primary" id="npSave">应用到所选会话</button>' +
     '<button id="npClear">清除代理与跳板</button>' +
     '<span id="npMsg" style="flex:1;font-size:12px;color:var(--color-text-secondary);"></span></div>' +
-    '<div class="tips">跳板逐级复用已存会话的凭据与代理配置；连接顺序 = 跳板1 → 跳板2 → 跳板3 → 目标。仅对「保存的会话」生效，保存后新连接自动走该链路。</div>';
+    '<div class="tips">跳板逐级复用已存会话的凭据与代理配置；连接顺序 = 跳板1 → 跳板2 → 跳板3 → 目标。仅对「保存的会话」生效，保存后新连接自动走该链路。</div>' +
+    /* v5(M3)/§1.2① 链路状态可视化:逐级展示解析结果与失效引用(§"展示链路状态") */
+    '<div id="npChain" style="font-size:12px;line-height:1.7;color:var(--color-text-secondary);white-space:pre-wrap;"></div>';
   host.appendChild(sec);
   $('#npSess').addEventListener('change', npLoad);
   $('#npSave').addEventListener('click', npSave);
@@ -261,6 +263,51 @@ function npFillSessions() {
   }
 }
 
+/* v5(M3)/§1.2① 链路状态可视化:把会话的 jumpChain 逐级解析为
+ * 「跳板N: user@host:port → … → 目标」展示;引用已不存在的会话标记
+ * ✗ 引用失效(红色);超过 3 级提示后端将显式拒绝(net.rs jump_chain_overflow)。
+ * 静态文案独立成文本节点,便于 i18n MutationObserver 按词条精确翻译。 */
+function npChainSpan(txt, cls) {
+  const sp = document.createElement('span');
+  sp.textContent = txt;
+  if (cls) sp.style.color = cls;
+  return sp;
+}
+function npRenderChain(s) {
+  const el = $('#npChain');
+  if (!el) return;
+  el.innerHTML = '';
+  const jc = Array.isArray(s && s.jumpChain) ? s.jumpChain : [];
+  if (!jc.length) {
+    el.appendChild(npChainSpan('链路状态: '));
+    el.appendChild(npChainSpan('直连(无跳板)'));
+    return;
+  }
+  let bad = false;
+  el.appendChild(npChainSpan('链路状态: '));
+  jc.forEach((k, i) => {
+    const js = sessions.find((x) => sessKey(x) === k);
+    if (i) el.appendChild(npChainSpan(' → '));
+    el.appendChild(npChainSpan('跳板' + (i + 1) + ': '));
+    if (js) {
+      el.appendChild(npChainSpan(js.username + '@' + js.host + ':' + (js.port || 22)));
+    } else {
+      el.appendChild(npChainSpan('✗ 引用失效(', 'var(--color-danger, #e05656)'));
+      el.appendChild(npChainSpan(k, 'var(--color-danger, #e05656)'));
+      el.appendChild(npChainSpan(')', 'var(--color-danger, #e05656)'));
+      bad = true;
+    }
+  });
+  el.appendChild(npChainSpan(' → '));
+  el.appendChild(npChainSpan('目标: '));
+  el.appendChild(npChainSpan(s.username + '@' + s.host + ':' + (s.port || 22)));
+  if (jc.length > 3) {
+    el.appendChild(npChainSpan(' ⚠ 超过 3 级,连接将被后端拒绝(jump_chain_overflow)', 'var(--color-danger, #e05656)'));
+    bad = true;
+  }
+  el.style.color = bad ? 'var(--color-danger, #e05656)' : '';
+}
+
 function npLoad() {
   const s = sessions.find((x) => sessKey(x) === $('#npSess').value);
   const p = (s && s.proxy) || {};
@@ -279,6 +326,7 @@ function npLoad() {
     ? (p.kind && p.kind !== 'none' ? '当前: ' + p.kind.toUpperCase() + ' ' + (p.host || '') + ':' + (p.port || '') : '当前: 直连')
       + (jc.length ? ' · 跳板 x' + jc.length : '')
     : '';
+  npRenderChain(s);
 }
 
 async function npSave() {

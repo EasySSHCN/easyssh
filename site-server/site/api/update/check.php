@@ -17,6 +17,23 @@
  * HKDF(macKey) 重算 HMAC（mac 覆盖 ts.nonce.ct.tag；ct 的 GCM AAD 为空，ts 不参与解密，
  * 密文/标签/nonce 原样保留）。密钥与客户端同源(update-keys.json)，重算失败(密钥不匹配等)
  * 时原样透传静态信封，退化为旧行为。
+ *
+ * dualfmt-fix 2026-12-30：S-01 之后桌面客户端（5.4.1 与 5.4.2 updater 逐字节相同，均为
+ * GET /api/update/check，请求体不含版本字段）统一协议 = v1 信封 + 明文清单内 `ed25519`
+ * Ed25519 签名（easyssh-core/src/ota_sign.rs::verify_manifest）。存量静态信封的清单缺
+ * `ed25519` 字段 → 客户端报「升级清单缺少 Ed25519 签名…已拒绝安装」。本层动态补救：
+ *   1) 用 sealKey 解密静态信封得到清单；
+ *   2) 清单缺 ed25519 时，按 ota_sign canonical 串签名后补字段；
+ *   3) 用 sealKey 重新 AES-256-GCM 密封（新 nonce），随后与 ts 刷新统一重算 HMAC。
+ * 任一步失败 → 回退 v5.2.5 行为（ts 刷新/透传），不造假信封。
+ *
+ * canonical 签名串与 Rust ota_sign.rs::OtaManifestFields::canonical_message 逐字节一致
+ * （顺序固定，sha256 小写化，size 为 u64 十进制，encUrl 原样，末尾换行）：
+ *   "ESSH-UPDATE-MANIFEST-SIG-V1\nlatestVersion=…\nreleasedAt=…\nfile=…\nsha256=…\nsize=…\nencUrl=…\n"
+ * exe 条目选取：kind=exe 或 file 以 .exe 结尾，且带 encUrl（与 parse_manifest_fields 一致）。
+ * 私钥：Ed25519 种子(32B, base64, # 注释行忽略) 存
+ *   /www/wwwroot/data/ota-ed25519-desktop.key（0600 www:www，不入库不出网）；
+ *   对应公钥 = 客户端编译期嵌入 OTA_PUBKEY_B64（指纹 48fa5a439c7dc385）。
  */
 
 header('Content-Type: application/json; charset=utf-8');
@@ -78,6 +95,83 @@ foreach (upd_master_keys() as $k) {
   $want = base64_encode(hash_hmac('sha256', $oldMacData, upd_mac_key($k), true));
   if (hash_equals($want, (string)($env['mac'] ?? ''))) { $sealKey = $k; break; }
 }
+
+/* ---- dualfmt-fix: 清单缺 ed25519 时动态加签并重密封（失败则回退透传，不造假） ---- */
+/** ota_sign canonical 待签串；无 exe 条目返回 null（与 parse_manifest_fields 同规则） */
+function upd_ota_canonical(array $manifest): ?string {
+  $entry = null;
+  foreach (($manifest['files'] ?? []) as $f) {
+    if (!is_array($f)) continue;
+    $isExe = (($f['kind'] ?? '') === 'exe')
+      || str_ends_with(strtolower((string)($f['file'] ?? '')), '.exe');
+    if ($isExe && isset($f['encUrl'], $f['file'])) { $entry = $f; break; }
+  }
+  if ($entry === null) return null;
+  return 'ESSH-UPDATE-MANIFEST-SIG-V1'
+    . "\nlatestVersion=" . (string)($manifest['latestVersion'] ?? '')
+    . "\nreleasedAt=" . (string)($manifest['releasedAt'] ?? '')
+    . "\nfile=" . (string)$entry['file']
+    . "\nsha256=" . strtolower((string)$entry['sha256'])
+    . "\nsize=" . (string)($entry['size'] ?? 0)
+    . "\nencUrl=" . (string)$entry['encUrl']
+    . "\n";
+}
+/** Ed25519 detached 签名(base64)；私钥不可读/格式非法/sodium 缺失返回 null */
+function upd_ota_sign(string $canonical): ?string {
+  static $failed = false;
+  if ($failed || !function_exists('sodium_crypto_sign_seed_keypair')) return null;
+  $keyPath = '/www/wwwroot/data/ota-ed25519-desktop.key';
+  $keyRaw = is_readable($keyPath) ? (string)@file_get_contents($keyPath) : '';
+  if ($keyRaw === '') { $failed = true; return null; }
+  $b64 = '';
+  foreach (preg_split('/\r?\n/', $keyRaw) as $line) {
+    $line = trim($line);
+    if ($line === '' || $line[0] === '#') continue;
+    $b64 .= $line;
+  }
+  $seed = base64_decode($b64, true);
+  if ($seed === false || strlen($seed) !== 32) { $failed = true; return null; }
+  try {
+    $kp = sodium_crypto_sign_seed_keypair($seed);
+    $sig = sodium_crypto_sign_detached($canonical, sodium_crypto_sign_secretkey($kp));
+    return base64_encode($sig);
+  } catch (\Throwable $e) {
+    $failed = true;
+    return null;
+  }
+}
+$resealed = false;
+if ($sealKey !== null) {
+  $encKey = upd_hkdf_sha256($sealKey, 'easyssh-update-check-v1', 'aes-256-gcm', 32);
+  $pt = openssl_decrypt(
+    base64_decode((string)$env['ct']),
+    'aes-256-gcm', $encKey, OPENSSL_RAW_DATA,
+    base64_decode((string)$env['nonce']),
+    base64_decode((string)$env['tag'])
+  );
+  if ($pt !== false) {
+    $manifest = json_decode($pt, true);
+    if (is_array($manifest) && !isset($manifest['ed25519'])) {
+      $canon = upd_ota_canonical($manifest);
+      $sig = $canon !== null ? upd_ota_sign($canon) : null;
+      if ($sig !== null) {
+        // Ed25519 确定性签名：同清单签名值稳定；JSON 重编码不改字段语义
+        $manifest['ed25519'] = $sig;
+        $newPt = json_encode($manifest, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $nonce = random_bytes(12);
+        $tag = '';
+        $ct = openssl_encrypt($newPt, 'aes-256-gcm', $encKey, OPENSSL_RAW_DATA, $nonce, $tag);
+        if ($ct !== false) {
+          $env['nonce'] = base64_encode($nonce);
+          $env['ct'] = base64_encode($ct);
+          $env['tag'] = base64_encode($tag);
+          $resealed = true;
+        }
+      }
+    }
+  }
+}
+// ts 刷新 + HMAC 重算（dualfmt 重密封后同样必须重算：mac 覆盖新 ct/nonce/tag）
 if ($sealKey !== null) {
   $env['ts'] = (int)round(microtime(true) * 1000);
   $macData = $env['ts'] . '.' . $env['nonce'] . '.' . $env['ct'] . '.' . $env['tag'];

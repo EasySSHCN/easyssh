@@ -7,6 +7,7 @@
 /* global Terminal, FitAddon, SearchAddon */
 import { $ } from './dom.js';
 import { sanitizeTitle } from './title-sanitize.js'; // §3.3⑤ OSC 标题注入防护(纯函数,无 DOM 依赖)
+import { DRAG_THRESHOLD_PX, isDragGesture, clampSidebarWidth, clampQuickbarHeight } from './layout-drag.js'; // R-20261230-002 分隔条拖拽(纯函数,无 DOM 依赖)
 import { tabs, activeId, setActiveId, sessions, pendingSess, setPendingSess, ver, appSettings } from './state.js';
 import { masterLocked, saveSessionsGuard } from './masterpw.js';
 import { renderSessions } from './sessions.js';
@@ -1312,6 +1313,155 @@ if (barsToggle) {
   try { restoreBars = localStorage.getItem(BARS_COLLAPSED_KEY) === '1'; } catch {}
   if (restoreBars) setBarsCollapsed(true);
 }
+
+/* ================= R-20261230-002 分隔条拖拽(与点击缩展并存) =================
+ * 左缘 #sidebarToggle：按住拖动改 #sidebar 宽度(160–600px)，点击仍缩回/展开；
+ * quickbar 下 #barsToggle：按住拖动改 #quickbar 高度(上区合计 72px–80% 视口高)，点击仍缩回/展开。
+ * 判定：按下起点记录，位移 > DRAG_THRESHOLD_PX(5px) 判拖拽，否则放行原有 click。
+ * 拖拽用 setPointerCapture，终端 canvas/webview 不会吞 move；body.layout-dragging 禁用文本选择；
+ * 宽高持久化 localStorage(easyssh.sidebarWidth / easyssh.barsH)，启动恢复 + resize 时 clamp。 */
+const SIDEBAR_WIDTH_KEY = 'easyssh.sidebarWidth';
+const BARS_H_KEY = 'easyssh.barsH';
+const sidebar = document.getElementById('sidebar');
+const quickbar = document.getElementById('quickbar');
+
+/** 拖拽中禁用文本选择 + 关掉侧栏宽度过渡(实时跟手) */
+function setLayoutDragging(on) {
+  document.body.classList.toggle('layout-dragging', on);
+  document.getElementById('bodyrow').classList.toggle('layout-dragging', on);
+  document.getElementById('main').classList.toggle('layout-dragging', on);
+}
+
+/** rAF 合并派发 resize，让 xterm fit 跟随布局变化 */
+let layoutDragRaf = false;
+function notifyLayoutResize() {
+  if (layoutDragRaf) return;
+  layoutDragRaf = true;
+  requestAnimationFrame(() => { layoutDragRaf = false; window.dispatchEvent(new Event('resize')); });
+}
+
+/* --- 左侧垂直分隔条：拖动改侧栏宽度 --- */
+let sidebarSuppressClick = false; // pointerup 先清 dragState,click 后到:用模块级旗标压住拖后 click
+if (sidebarToggle && sidebar) {
+  let dragState = null; // { startX }
+  sidebarToggle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    // 折叠态宽度被 CSS 归零，拖拽无意义——放行 click 展开；窄屏(<600px)侧栏是顶部抽屉，宽度不可拖
+    if (document.getElementById('bodyrow').classList.contains('sidebar-collapsed')) return;
+    if (window.innerWidth < 600) return;
+    try { sidebarToggle.setPointerCapture(e.pointerId); } catch {}
+    dragState = { startX: e.clientX };
+  });
+  sidebarToggle.addEventListener('pointermove', (e) => {
+    if (!dragState) return;
+    if (!sidebarSuppressClick && isDragGesture(e.clientX - dragState.startX, 0, DRAG_THRESHOLD_PX)) {
+      sidebarSuppressClick = true;
+      setLayoutDragging(true);
+    }
+    if (!sidebarSuppressClick) return;
+    const w = clampSidebarWidth(e.clientX + 3); // 6px 细条,取中线对齐
+    sidebar.style.width = w + 'px';
+    sidebar.style.minWidth = w + 'px';
+    notifyLayoutResize();
+  });
+  const finishSidebarDrag = () => {
+    if (!dragState) return;
+    dragState = null;
+    if (!sidebarSuppressClick) return; // 未超阈值:走原有 click 缩展
+    setLayoutDragging(false);
+    try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(parseFloat(sidebar.style.width) || 230))); } catch {}
+    notifyLayoutResize();
+    // click 事件紧随 pointerup 到达,消费后复位(下一轮 pointerdown 前若未消费也复位)
+    setTimeout(() => { sidebarSuppressClick = false; }, 0);
+  };
+  sidebarToggle.addEventListener('pointerup', finishSidebarDrag);
+  sidebarToggle.addEventListener('pointercancel', () => { if (dragState) { dragState = null; sidebarSuppressClick = false; setLayoutDragging(false); } });
+  sidebarToggle.addEventListener('click', (e) => {
+    if (sidebarSuppressClick) { e.preventDefault(); e.stopPropagation(); sidebarSuppressClick = false; }
+  }, true); // capture:拖拽结束的 click 不触发缩展
+  // 恢复持久化宽度(clamp 后应用)
+  try {
+    const saved = parseFloat(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (Number.isFinite(saved)) {
+      const w = clampSidebarWidth(saved);
+      sidebar.style.width = w + 'px';
+      sidebar.style.minWidth = w + 'px';
+    }
+  } catch {}
+}
+
+/* --- 上侧横向分隔条：拖动改 quickbar 高度(上区合计钳 72px–80% 视口) --- */
+let barsSuppressClick = false;
+if (barsToggle && quickbar) {
+  let dragState = null; // { startY, startH, toolbarH }
+  barsToggle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (document.getElementById('main').classList.contains('bars-collapsed')) return;
+    try { barsToggle.setPointerCapture(e.pointerId); } catch {}
+    barsSuppressClick = false;
+    dragState = {
+      startY: e.clientY,
+      startH: quickbar.getBoundingClientRect().height,
+      toolbarH: (document.getElementById('toolbar') || {}).offsetHeight || 0,
+    };
+  });
+  barsToggle.addEventListener('pointermove', (e) => {
+    if (!dragState) return;
+    if (!barsSuppressClick && isDragGesture(0, e.clientY - dragState.startY, DRAG_THRESHOLD_PX)) {
+      barsSuppressClick = true;
+      setLayoutDragging(true);
+    }
+    if (!barsSuppressClick) return;
+    const qh = clampQuickbarHeight(
+      dragState.startH + (e.clientY - dragState.startY),
+      dragState.toolbarH,
+      window.innerHeight
+    );
+    quickbar.style.height = qh + 'px';
+    notifyLayoutResize();
+  });
+  const finishBarsDrag = () => {
+    if (!dragState) return;
+    dragState = null;
+    if (!barsSuppressClick) return;
+    setLayoutDragging(false);
+    try { localStorage.setItem(BARS_H_KEY, String(parseFloat(quickbar.style.height) || 0)); } catch {}
+    notifyLayoutResize();
+    setTimeout(() => { barsSuppressClick = false; }, 0);
+  };
+  barsToggle.addEventListener('pointerup', finishBarsDrag);
+  barsToggle.addEventListener('pointercancel', () => { if (dragState) { dragState = null; barsSuppressClick = false; setLayoutDragging(false); } });
+  barsToggle.addEventListener('click', (e) => {
+    if (barsSuppressClick) { e.preventDefault(); e.stopPropagation(); barsSuppressClick = false; }
+  }, true);
+  // 恢复持久化高度(clamp 后应用;quickbar:empty 时 CSS display:none,不冲突)
+  try {
+    const saved = parseFloat(localStorage.getItem(BARS_H_KEY));
+    if (Number.isFinite(saved) && saved > 0) {
+      const toolbarH = (document.getElementById('toolbar') || {}).offsetHeight || 0;
+      quickbar.style.height = clampQuickbarHeight(saved, toolbarH, window.innerHeight) + 'px';
+    }
+  } catch {}
+}
+
+/* 窗口 resize 时对已持久化宽高做 clamp(防小屏启动溢出/"拖没了") */
+window.addEventListener('resize', () => {
+  if (sidebar && !document.getElementById('bodyrow').classList.contains('sidebar-collapsed')) {
+    const cur = parseFloat(sidebar.style.width);
+    if (Number.isFinite(cur)) {
+      const w = clampSidebarWidth(cur);
+      if (w !== cur) { sidebar.style.width = w + 'px'; sidebar.style.minWidth = w + 'px'; }
+    }
+  }
+  if (quickbar) {
+    const cur = parseFloat(quickbar.style.height);
+    if (Number.isFinite(cur) && cur > 0) {
+      const toolbarH = (document.getElementById('toolbar') || {}).offsetHeight || 0;
+      const qh = clampQuickbarHeight(cur, toolbarH, window.innerHeight);
+      if (qh !== cur) quickbar.style.height = qh + 'px';
+    }
+  }
+});
 
 /* ================= v2.3 密钥登录 ================= */
 let generatedPub = null;
